@@ -8,6 +8,20 @@ import static java.nio.file.StandardCopyOption.*;
 public class Mill {
   static final Path script=Path.of("data/mill.txt");
   static final Properties rules=new Properties();
+  static Properties messages(Path source)throws IOException{
+    Properties text=new Properties();
+    try(var reader=Files.newBufferedReader(source)){text.load(reader);}
+    for(String key:List.of("opening","terms","evidence","forged","legal","choice","receipt")){
+      if(text.getProperty(key,"").isBlank())throw new IOException(source+" missing "+key);
+      try{new java.text.MessageFormat(text.getProperty(key),Locale.ROOT);}
+      catch(IllegalArgumentException ex){throw new IOException(source+" invalid "+key,ex);}
+    }
+    return text;
+  }
+  static String message(Properties text,String key,Object... args){
+    return new java.text.MessageFormat(text.getProperty(key),Locale.ROOT)
+        .format(Arrays.stream(args).map(String::valueOf).toArray());
+  }
   static int rule(String key){return Integer.parseInt(rules.getProperty(key));}
   record Edge(String from,String condition,String text,String label,int cost,String effect,String to,String reward,String log){}
   static List<Edge> read(Path file) throws IOException {
@@ -23,6 +37,7 @@ public class Mill {
       try{
         if(a.length!=9 || !ids.add(a[0]+":"+a[5]) || !Set.of("always","evidence").contains(a[1])
           || !Set.of("inspect","publish","hide","peace","battle","retreat").contains(a[5])
+          || !(a[6].equals("end")?"mill":"-").equals(a[7])
           || Integer.parseInt(a[4])<0 || a[0].equals("end")) throw new IllegalArgumentException();
         edges.add(new Edge(a[0],a[1],a[2],a[3],Integer.parseInt(a[4]),a[5],a[6],a[7],a[8]));
       }catch(RuntimeException ex){throw new IOException(file+" node "+a[0],ex);}
@@ -170,6 +185,8 @@ public class Mill {
     if(effect.equals("claim")){
       require((get("peace.event")==null || (num("peace.due")==0 && num("cartsReturned")==3)) && "end".equals(get("node")) && get(p+".paid")==null && cfg("reward")>=0);
       require(get(p+".side")!=null && num(p+".work")>=cfg("work"));
+      String rewardKey=rewardKey(p);
+      require(get(rewardKey)==null);
       boolean subject="subject".equals(get(p+".role"));
       int fee=subject?0:cfg("fee");
       require(fee>=0);
@@ -181,7 +198,7 @@ public class Mill {
         int influence=Math.addExact(num(p+".influence"),1);
         put(p+".respect",respect); put(p+".influence",influence);
       }
-      put(p,cash); put(p+".paid",true);
+      put(p,cash); put(p+".paid",true);put(rewardKey,id);
     }else{
       var e=edges.stream().filter(t->t.from.equals(get("node")) && t.effect.equals(effect))
         .findFirst().orElseThrow(IllegalArgumentException::new);
@@ -250,6 +267,28 @@ public class Mill {
     if(carts)put("cartsReturned",3);
     put(player,num(player)-amount);put("peace.due",due-amount);put("peace.received",received);
     put("op."+id,signature);put("rev",rev+1);
+  }
+  String rewardKey(String player){
+    Edge terminal=edges.stream().filter(e->"end".equals(e.to) && e.effect.equals(get("decision")))
+        .findFirst().orElseThrow(IllegalArgumentException::new);
+    return "reward."+terminal.reward+"."+player;
+  }
+  void validateClaims(boolean migrate)throws IOException{
+    for(String p:List.of("p1","p2")){
+      String payment=null;
+      for(String key:s.stringPropertyNames()){
+        if(!key.startsWith("op.") || !get(key).startsWith(p+"/claim/"))continue;
+        if(payment!=null || key.substring(3).isBlank())throw new IOException("duplicate claim");
+        payment=key.substring(3);
+      }
+      String receipt=get("reward.mill."+p);
+      if(payment!=null && receipt==null && migrate){
+        receipt=payment;put("reward.mill."+p,payment);
+      }
+      if(!Objects.equals(receipt,payment) || (payment==null)!=(get(p+".paid")==null)
+          || (payment!=null && (!"end".equals(get("node")) || !"true".equals(get(p+".paid")))))
+        throw new IOException("claim mismatch");
+    }
   }
   byte[] baseline;
   private void reconcileIncome(boolean migrate) throws IOException {
@@ -337,6 +376,7 @@ public class Mill {
     }catch(NumberFormatException e){throw new IOException("invalid peace amount",e);}
   }
   synchronized void save() throws IOException {
+    validateClaims(false);
     validatePeace();
     synchronized(Mill.class){
       try(var channel=java.nio.channels.FileChannel.open(Path.of(path+".lock"),
@@ -372,6 +412,7 @@ public class Mill {
       if(w.get("payer")==null)w.put("payer",expectedPayer);
       if(!expectedPayer.equals(w.get("payer")))throw new IOException("payer");
     }
+    w.validateClaims(true);
     w.validatePeace(true);
     w.put("version",3);
     return w;
@@ -381,6 +422,7 @@ public class Mill {
   }
   public static void main(String[] args)throws Exception{
     try(var in=Files.newInputStream(Path.of("data/rules.properties"))){rules.load(in);}
+    var text=messages(Path.of("data/messages_ru.properties"));
     boolean test=args.length>0;
     Path dir=Files.createTempDirectory("mill");
     if(test){
@@ -473,6 +515,13 @@ public class Mill {
       for(String p:List.of("p1","p2"))denied(()->paid.act("again",p,"claim",9));
       require(paid.num("rev")==9 && paid.num("peace.received")==13 && paid.num("peace.due")==0
           && paid.num("p1")==25 && paid.num("p2")==120);
+      require("c1".equals(paid.get("reward.mill.p1")));
+      paid.s.remove("p1.paid");
+      denied(()->paid.act("duplicate","p1","claim",9));
+      try{paid.save();throw new AssertionError();}catch(IOException expected){}
+      var badText=dir.resolve("missing.properties");
+      Files.writeString(badText,"opening=x");
+      try{messages(badText);throw new AssertionError();}catch(IOException expected){}
       var maxPath=dir.resolve("max-loss");
       var maxLoss=new Mill(maxPath,4096);maxLoss.prepare();
       maxLoss.act("i","p1","inspect",0);maxLoss.act("p","p2","publish",1);
@@ -518,15 +567,15 @@ public class Mill {
     for(String outcome:List.of("peace","retreat","battle")){
       var file=dir.resolve(outcome+".save");
       var w=new Mill(file,outcome.equals("peace")?4096:1);
-      System.out.println(w.edges.getFirst().text+" p1="+w.get("p1")+" p2="+w.get("p2"));
-      System.out.println("A / B: "+rule("fee")+" + "+rule("reward")+" за успех или мир");
+      System.out.println(message(text,"opening",w.edges.getFirst().text,w.get("p1"),w.get("p2")));
+      System.out.println(message(text,"terms",rule("fee"),rule("reward")));
       w.prepare();
       if(test){
         denied(()->w.sign("B"));
         w.contribute("p1","supply"); require(w.num("p1.work")==2);
       }
       w.act("1","p1","inspect",0);
-      System.out.println("Улики: "+(w.num("truth")==0?"подлог":"законный сбор")+" Силы "+(100+w.num("modifier"))+" против 100");
+      System.out.println(message(text,"evidence",text.getProperty(w.num("truth")==0?"forged":"legal"),100+w.num("modifier")));
       w.act("2","p2",outcome.equals("retreat")?"hide":"publish",1);
       if(test){
         w.put("p1.respect",5); denied(()->w.vote("p1","A",outcome)); w.put("p1.respect",6);
@@ -535,7 +584,7 @@ public class Mill {
       }
       w.vote("p1","A",outcome); w.vote("p2","A",outcome);
       var choice=w.edges.stream().filter(e->e.effect.equals(outcome)).findFirst().orElseThrow();
-      System.out.println(choice.label+" "+choice.cost+" + залог каждого "+rule("deposit"));
+      System.out.println(message(text,"choice",choice.label,choice.cost,rule("deposit")));
       w.save();
       if(test){
         try(var pool=Executors.newFixedThreadPool(2)){
@@ -560,7 +609,7 @@ public class Mill {
       end.act("6","p2","claim",4);
       require(end.num("p1.influence")==1 && end.num("p1.respect")==7);
       require(end.num("p2")-before==rule("fee")+(outcome.equals("retreat")?0:rule("reward")));
-      System.out.println(end.get("log")+" p1="+balance+" p2="+end.get("p2")+" Квитанция после загрузки: "+end.get("owner"));
+      System.out.println(message(text,"receipt",end.get("log"),balance,end.get("p2"),end.get("owner")));
       if(test){
         Files.writeString(file,"broken");
         try{open(file);throw new AssertionError();}catch(IOException expected){}
@@ -604,6 +653,7 @@ public class Mill {
         throw new AssertionError("dead end without evidence");
       }catch(IOException ex){require(ex.getMessage().contains("node proof"));}
       for(String bad:List.of(good+good.lines().skip(1).findFirst().orElseThrow()+"\n",
+        good.replace("|end|mill|","|end|unknown|"),good.replace("|proof|-|","|proof|mill|"),
         good.replace("|10|","|-1|"),good.replace("|inspect|","|unknown|"),
         good.replace("|proof|","|missing|"),good.replace("|end|","|talk|"),
         good+"orphan|always|x|y|0|inspect|end|-|x\n")){
