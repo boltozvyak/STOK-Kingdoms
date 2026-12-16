@@ -50,7 +50,7 @@ public class Mill {
       for(int i=0;i<32;i++) put(c+".npc."+i,c+"/house"+i/4+"/family"+i/4+"/farmer/alive");
     }
     for(String p:List.of("p1","p2")){
-      put(p,rule("cash")); put(p+".side","A"); put(p+".respect",6); put(p+".work",2);
+      put(p,rule("cash")); if(p.equals("p1"))put(p+".side","A"); put(p+".respect",6); put(p+".work",0); put(p+".influence",0);
     }
     put("p1.role","subject"); put("p2.role","mercenary");
   }
@@ -58,8 +58,27 @@ public class Mill {
   String get(String k){return s.getProperty(k);}
   int num(String k){return Integer.parseInt(get(k));}
   static void require(boolean ok){if(!ok)throw new IllegalArgumentException();}
+  synchronized void sign(String side){
+    require("start".equals(get("node")) && get("p2.side")==null && Set.of("A","B").contains(side));
+    put("p2.side",side);
+  }
+  synchronized void contribute(String player,String task){
+    require(Set.of("p1","p2").contains(player) && get(player+".side")!=null &&
+      Set.of("aid","supply","talk").contains(task) && !"end".equals(get("node")));
+    String key=player+".task."+task;
+    if(get(key)==null){
+      put(player+".work",Math.addExact(num(player+".work"),1));
+      put(key,true);
+    }
+  }
+  void prepare(){
+    sign("A");
+    for(String p:List.of("p1","p2")){
+      contribute(p,"aid"); contribute(p,"supply");
+    }
+  }
   synchronized void vote(String p,String side,String choice){
-    require("talk".equals(get("node")) && side.equals(get(p+".side")) &&
+    require("talk".equals(get("node")) && "A".equals(side) && side.equals(get(p+".side")) &&
       num(p+".respect")>=rule("respect") && num(p+".work")>=rule("work") &&
       get(p+".vote")==null && num(p)>=rule("deposit") && rule("deposit")>=0 &&
       edges.stream().anyMatch(e->e.from.equals("talk")&&e.effect.equals(choice)));
@@ -72,7 +91,19 @@ public class Mill {
     require(rev==num("rev") && rev<Integer.MAX_VALUE);
     if(effect.equals("claim")){
       require("end".equals(get("node")) && get(p+".paid")==null && rule("reward")>=0);
-      put(p,Math.addExact(num(p),rule("reward"))); put(p+".paid",true);
+      require(get(p+".side")!=null && num(p+".work")>=rule("work"));
+      boolean subject="subject".equals(get(p+".role"));
+      int fee=subject?0:rule("fee");
+      require(fee>=0);
+      boolean lost=("A".equals(get(p+".side"))?"retreat":"battle").equals(get("decision"));
+      int award=Math.addExact(fee,lost?0:rule("reward"));
+      int cash=Math.addExact(num(p),award);
+      if(subject){
+        int respect=Math.addExact(num(p+".respect"),1);
+        int influence=Math.addExact(num(p+".influence"),1);
+        put(p+".respect",respect); put(p+".influence",influence);
+      }
+      put(p,cash); put(p+".paid",true);
     }else{
       var e=edges.stream().filter(t->t.from.equals(get("node")) && t.effect.equals(effect))
         .findFirst().orElseThrow(IllegalArgumentException::new);
@@ -80,7 +111,8 @@ public class Mill {
       int cost=e.cost;
       if(e.to.equals("end")){
         String a=get("p1.vote"),b=get("p2.vote");
-        require(a!=null && b!=null && effect.equals(a.equals(b)?a:"peace"));
+        if("A".equals(get("p2.side"))) require(a!=null && b!=null && effect.equals(a.equals(b)?a:"peace"));
+        else require(a!=null && effect.equals(a));
         for(String voter:List.of("p1","p2")){
           int due=voter.equals(p)?cost:0;
           if(effect.equals(get(voter+".vote"))) due=Math.addExact(due,num(voter+".held"));
@@ -130,6 +162,12 @@ public class Mill {
       var file=dir.resolve(outcome+".save");
       var w=new Mill(file,outcome.equals("peace")?4096:1);
       System.out.println(w.edges.getFirst().text+" p1="+w.get("p1")+" p2="+w.get("p2"));
+      System.out.println("A / B: "+rule("fee")+" + "+rule("reward")+" за успех или мир");
+      w.prepare();
+      if(test){
+        denied(()->w.sign("B"));
+        w.contribute("p1","supply"); require(w.num("p1.work")==2);
+      }
       w.act("1","p1","inspect",0);
       System.out.println("Улики: "+(w.num("truth")==0?"подлог":"законный сбор")+" Силы "+(100+w.num("modifier"))+" против 100");
       w.act("2","p2",outcome.equals("retreat")?"hide":"publish",1);
@@ -158,7 +196,10 @@ public class Mill {
       end.act("4","p1","claim",3);
       denied(()->end.act("4","p2","claim",3)); denied(()->end.act("5","p1","claim",4));
       require(balance==end.num("p1"));
+      int before=end.num("p2");
       end.act("6","p2","claim",4);
+      require(end.num("p1.influence")==1 && end.num("p1.respect")==7);
+      require(end.num("p2")-before==rule("fee")+(outcome.equals("retreat")?0:rule("reward")));
       System.out.println(end.get("log")+" p1="+balance+" p2="+end.get("p2")+" Квитанция после загрузки: "+end.get("owner"));
       if(test){
         Files.writeString(file,"broken");
@@ -171,6 +212,7 @@ public class Mill {
         rules.setProperty("countries",countries);
         var t=new Mill(dir.resolve("tie.save"),42);
         require(t.s.stringPropertyNames().stream().filter(k->k.contains(".npc.")).count()==32L*countries.split(",").length);
+        t.prepare();
         t.act("a","p1","inspect",0);
         t.act("b","p2","publish",1);
         t.vote("p1","A","battle"); t.vote("p2","A","peace");
@@ -178,8 +220,15 @@ public class Mill {
         require(t.num("p1")==rule("cash") && t.num("p1.held")==0 && t.num("p2.held")==0);
         denied(()->t.act("d","p2","peace",3));
       }
+      var rival=new Mill(dir.resolve("rival.save"),7);
+      rival.sign("B"); rival.contribute("p2","aid"); rival.contribute("p2","talk");
+      rival.act("letter","p1","inspect",0); rival.act("proof","p1","publish",1);
+      denied(()->rival.vote("p2","A","peace"));
+      rival.contribute("p1","talk"); rival.contribute("p1","aid");
+      rival.vote("p1","A","battle"); rival.act("win","p1","battle",2);
+      rival.act("fee","p2","claim",3);
+      require(rival.num("p2")==rule("cash")+rule("fee"));
       System.out.println("PASS");
     }
   }
 }
-
