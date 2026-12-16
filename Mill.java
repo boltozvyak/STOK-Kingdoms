@@ -1,0 +1,185 @@
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.zip.CRC32;
+import static java.nio.file.StandardCopyOption.*;
+
+public class Mill {
+  static final Path script=Path.of("data/mill.txt");
+  static final Properties rules=new Properties();
+  static int rule(String key){return Integer.parseInt(rules.getProperty(key));}
+  record Edge(String from,String condition,String text,String label,int cost,String effect,String to,String reward,String log){}
+  static List<Edge> read(Path file) throws IOException {
+    var lines=Files.readAllLines(file);
+    if(!lines.removeFirst().equals("1|mill|local")) throw new IOException(file+" header");
+    var edges=new ArrayList<Edge>();
+    var ids=new HashSet<String>();
+    for(String line:lines){
+      String[] a=line.split("[|]",-1);
+      try{
+        if(a.length!=9 || !ids.add(a[0]+":"+a[5]) || !Set.of("always","evidence").contains(a[1])
+          || !Set.of("inspect","publish","hide","peace","battle","retreat").contains(a[5])
+          || Integer.parseInt(a[4])<0 || a[0].equals("end")) throw new IllegalArgumentException();
+        edges.add(new Edge(a[0],a[1],a[2],a[3],Integer.parseInt(a[4]),a[5],a[6],a[7],a[8]));
+      }catch(RuntimeException ex){throw new IOException(file+" node "+a[0],ex);}
+    }
+    var reachable=new HashSet<>(Set.of("start"));
+    var exit=new HashSet<>(Set.of("end"));
+    for(int i=0;i<=edges.size();i++) for(var e:edges){
+      if(reachable.contains(e.from)) reachable.add(e.to);
+      if(exit.contains(e.to)) exit.add(e.from);
+    }
+    for(var e:edges) if(!reachable.contains(e.from)||!exit.contains(e.to))
+      throw new IOException(file+" node "+e.from+" -> "+e.to);
+    if(!exit.contains("start")) throw new IOException(file+" start");
+    return edges;
+  }
+  Properties s=new Properties();
+  final Path path;
+  final List<Edge> edges;
+  Mill(Path path,long seed) throws IOException {
+    this.path=path; edges=read(script);
+    var r=new Random(seed);
+    put("truth",r.nextInt(2)); put("modifier",r.nextInt(21)-10);
+    put("node","start"); put("version",1); put("rev",0); put("log","");
+    put("historic","B"); put("owner","B");
+    int x=0;
+    for(String c:rules.getProperty("countries").split(",")){
+      put(c+".x",x); x+=1200;
+      for(int i=0;i<32;i++) put(c+".npc."+i,c+"/house"+i/4+"/family"+i/4+"/farmer/alive");
+    }
+    for(String p:List.of("p1","p2")){
+      put(p,rule("cash")); put(p+".side","A"); put(p+".respect",6); put(p+".work",2);
+    }
+    put("p1.role","subject"); put("p2.role","mercenary");
+  }
+  void put(String k,Object v){s.setProperty(k,v.toString());}
+  String get(String k){return s.getProperty(k);}
+  int num(String k){return Integer.parseInt(get(k));}
+  static void require(boolean ok){if(!ok)throw new IllegalArgumentException();}
+  synchronized void vote(String p,String side,String choice){
+    require("talk".equals(get("node")) && side.equals(get(p+".side")) &&
+      num(p+".respect")>=rule("respect") && num(p+".work")>=rule("work") &&
+      get(p+".vote")==null && num(p)>=rule("deposit") && rule("deposit")>=0 &&
+      edges.stream().anyMatch(e->e.from.equals("talk")&&e.effect.equals(choice)));
+    put(p+".vote",choice); put(p+".held",rule("deposit"));
+  }
+  synchronized void act(String id,String p,String effect,int rev){
+    require(Set.of("p1","p2").contains(p));
+    String signature=p+"/"+effect+"/"+rev;
+    if(get("op."+id)!=null){require(signature.equals(get("op."+id)));return;}
+    require(rev==num("rev") && rev<Integer.MAX_VALUE);
+    if(effect.equals("claim")){
+      require("end".equals(get("node")) && get(p+".paid")==null && rule("reward")>=0);
+      put(p,Math.addExact(num(p),rule("reward"))); put(p+".paid",true);
+    }else{
+      var e=edges.stream().filter(t->t.from.equals(get("node")) && t.effect.equals(effect))
+        .findFirst().orElseThrow(IllegalArgumentException::new);
+      require(e.condition.equals("always") || get("evidence")!=null);
+      int cost=e.cost;
+      if(e.to.equals("end")){
+        String a=get("p1.vote"),b=get("p2.vote");
+        require(a!=null && b!=null && effect.equals(a.equals(b)?a:"peace"));
+        for(String voter:List.of("p1","p2")){
+          int due=voter.equals(p)?cost:0;
+          if(effect.equals(get(voter+".vote"))) due=Math.addExact(due,num(voter+".held"));
+          require(num(voter)>=due);
+        }
+        for(String voter:List.of("p1","p2")){
+          if(effect.equals(get(voter+".vote"))) put(voter,num(voter)-num(voter+".held"));
+          put(voter+".held",0);
+        }
+        if(effect.equals("battle")) put("owner","A");
+      }else require(num(p)>=cost);
+      put(p,num(p)-cost);
+      if(effect.equals("inspect")) put("evidence",get("truth"));
+      put("node",e.to); put("log",get("log")+" / "+e.log); put("decision",effect);
+    }
+    put("op."+id,signature); put("rev",rev+1);
+  }
+  synchronized void save() throws IOException {
+    var buf=new ByteArrayOutputStream(); s.store(buf,null);
+    byte[] bytes=buf.toByteArray(); var crc=new CRC32(); crc.update(bytes);
+    Path tmp=Path.of(path+".tmp");
+    try(var out=new DataOutputStream(Files.newOutputStream(tmp))){
+      out.writeLong(crc.getValue()); out.write(bytes);
+    }
+    if(Files.exists(path)) Files.copy(path,Path.of(path+".bak"),REPLACE_EXISTING);
+    Files.move(tmp,path,ATOMIC_MOVE,REPLACE_EXISTING);
+  }
+  static Mill open(Path path) throws IOException {
+    var w=new Mill(path,0); w.s.clear();
+    try(var in=new DataInputStream(Files.newInputStream(path))){
+      long expected=in.readLong(); byte[] bytes=in.readAllBytes();
+      var crc=new CRC32(); crc.update(bytes);
+      if(expected!=crc.getValue()) throw new IOException("CRC");
+      w.s.load(new ByteArrayInputStream(bytes));
+      if(!"1".equals(w.get("version"))) throw new IOException("version");
+    }
+    return w;
+  }
+  static void denied(Runnable r){
+    try{r.run();throw new AssertionError();}catch(IllegalArgumentException expected){}
+  }
+  public static void main(String[] args)throws Exception{
+    try(var in=Files.newInputStream(Path.of("data/rules.properties"))){rules.load(in);}
+    boolean test=args.length>0;
+    Path dir=Files.createTempDirectory("mill");
+    for(String outcome:List.of("peace","retreat","battle")){
+      var file=dir.resolve(outcome+".save");
+      var w=new Mill(file,outcome.equals("peace")?4096:1);
+      System.out.println(w.edges.getFirst().text+" p1="+w.get("p1")+" p2="+w.get("p2"));
+      w.act("1","p1","inspect",0);
+      System.out.println("Улики: "+(w.num("truth")==0?"подлог":"законный сбор")+" Силы "+(100+w.num("modifier"))+" против 100");
+      w.act("2","p2",outcome.equals("retreat")?"hide":"publish",1);
+      if(test){
+        w.put("p1.respect",5); denied(()->w.vote("p1","A",outcome)); w.put("p1.respect",6);
+        w.put("p1.work",1); denied(()->w.vote("p1","A",outcome)); w.put("p1.work",2);
+        denied(()->w.vote("p1","B",outcome));
+      }
+      w.vote("p1","A",outcome); w.vote("p2","A",outcome);
+      var choice=w.edges.stream().filter(e->e.effect.equals(outcome)).findFirst().orElseThrow();
+      System.out.println(choice.label+" "+choice.cost+" + залог каждого "+rule("deposit"));
+      w.save();
+      if(test){
+        try(var pool=Executors.newFixedThreadPool(2)){
+          var tasks=new ArrayList<Future<Boolean>>();
+          for(String player:List.of("p1","p2")) tasks.add(pool.submit(()->{
+            try{w.act(player,player,outcome,2);return true;}catch(IllegalArgumentException ex){return false;}
+          }));
+          require(tasks.get(0).get()!=tasks.get(1).get());
+        }
+      }else w.act("3","p1",outcome,2);
+      w.save(); var next=open(file);
+      require(next.get("owner").equals(outcome.equals("battle")?"A":"B"));
+      next.act("4","p1","claim",3); next.save();
+      var end=open(file); int balance=end.num("p1");
+      end.act("4","p1","claim",3);
+      denied(()->end.act("4","p2","claim",3)); denied(()->end.act("5","p1","claim",4));
+      require(balance==end.num("p1"));
+      end.act("6","p2","claim",4);
+      System.out.println(end.get("log")+" p1="+balance+" p2="+end.get("p2")+" Квитанция после загрузки: "+end.get("owner"));
+      if(test){
+        Files.writeString(file,"broken");
+        try{open(file);throw new AssertionError();}catch(IOException expected){}
+        require(open(Path.of(file+".bak")).num("rev")==3);
+      }
+    }
+        if(test){
+      for(String countries:List.of("A,B","A,B,C,D,E,F","A,B,C,D,E,F,G")){
+        rules.setProperty("countries",countries);
+        var t=new Mill(dir.resolve("tie.save"),42);
+        require(t.s.stringPropertyNames().stream().filter(k->k.contains(".npc.")).count()==32L*countries.split(",").length);
+        t.act("a","p1","inspect",0);
+        t.act("b","p2","publish",1);
+        t.vote("p1","A","battle"); t.vote("p2","A","peace");
+        t.act("c","p2","peace",2);
+        require(t.num("p1")==rule("cash") && t.num("p1.held")==0 && t.num("p2.held")==0);
+        denied(()->t.act("d","p2","peace",3));
+      }
+      System.out.println("PASS");
+    }
+  }
+}
+
