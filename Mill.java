@@ -349,6 +349,86 @@ public class Mill {
     }
     return new Receipt(expected,w.num(p+".claimAmount"));
   }
+  // Read model of payouts already credited in quest snapshots. Never pay twice
+  // by adding this total to a character balance.
+  static final class RewardHistory {
+    private static final int MAGIC=0x52574831;
+    private final Map<ClaimKey,Integer> entries=new LinkedHashMap<>();
+    int size(){return entries.size();}
+    long earned(String player){
+      require(participant(player));
+      return entries.entrySet().stream().filter(e->e.getKey().player.equals(player))
+          .mapToLong(Map.Entry::getValue).sum();
+    }
+    private boolean add(Receipt receipt)throws IOException{
+      ClaimKey key=receipt.key;
+      if(!key.scenario.matches("[a-z][a-z0-9_]{0,47}") || !"end".equals(key.stage)
+          || !participant(key.player) || receipt.amount<0)throw new IOException("invalid reward");
+      Integer old=entries.putIfAbsent(key,receipt.amount);
+      if(old!=null && old!=receipt.amount)throw new IOException("conflicting reward");
+      return old==null;
+    }
+    static RewardHistory read(Path path)throws IOException{
+      byte[] bytes=Files.readAllBytes(path);
+      if(bytes.length<12)throw new IOException("short reward history");
+      var crc=new CRC32();crc.update(bytes,0,bytes.length-4);
+      if(java.nio.ByteBuffer.wrap(bytes).getInt(bytes.length-4)!=(int)crc.getValue())
+        throw new IOException("reward checksum");
+      var history=new RewardHistory();
+      try(var in=new DataInputStream(new ByteArrayInputStream(bytes,0,bytes.length-4))){
+        if(in.readInt()!=MAGIC)throw new IOException("reward version");
+        int count=in.readInt();
+        if(count<0 || count>in.available()/26)throw new IOException("reward count");
+        for(int i=0;i<count;i++){
+          var key=new ClaimKey(in.readUTF(),new UUID(in.readLong(),in.readLong()),in.readUTF(),in.readUTF());
+          if(!history.add(new Receipt(key,in.readInt())))throw new IOException("duplicate receipt");
+        }
+        if(in.read()!=-1)throw new IOException("extra reward data");
+      }
+      return history;
+    }
+    private void write(Path path)throws IOException{
+      var bytes=new ByteArrayOutputStream();
+      try(var out=new DataOutputStream(bytes)){
+        out.writeInt(MAGIC);out.writeInt(entries.size());
+        for(var entry:entries.entrySet()){
+          ClaimKey k=entry.getKey();out.writeUTF(k.scenario);
+          out.writeLong(k.instance.getMostSignificantBits());out.writeLong(k.instance.getLeastSignificantBits());
+          out.writeUTF(k.stage);out.writeUTF(k.player);out.writeInt(entry.getValue());
+        }
+        var crc=new CRC32();crc.update(bytes.toByteArray());out.writeInt((int)crc.getValue());
+      }
+      Path tmp=Files.createTempFile(path.toAbsolutePath().getParent(),"rewards-",".tmp");
+      try{
+        try(var out=java.nio.channels.FileChannel.open(tmp,StandardOpenOption.WRITE)){
+          var buf=java.nio.ByteBuffer.wrap(bytes.toByteArray());
+          while(buf.hasRemaining())out.write(buf);
+          out.force(true);
+        }
+        Files.move(tmp,path,ATOMIC_MOVE,REPLACE_EXISTING);
+      }finally{Files.deleteIfExists(tmp);}
+    }
+    static synchronized void create(Path history)throws IOException{
+      try(var ch=java.nio.channels.FileChannel.open(Path.of(history+".lock"),StandardOpenOption.CREATE,
+          StandardOpenOption.WRITE);var lock=ch.lock()){
+        if(!Files.notExists(history))throw new FileAlreadyExistsException(history.toString());
+        new RewardHistory().write(history);
+      }
+    }
+    // Recover a missed notification by reading the persisted award, without invoking claim.
+    static synchronized boolean collect(Path history,Path quest,ClaimKey key)throws IOException{
+      Mill game=open(quest);
+      require(key!=null && !game.needsRegistration && key.equals(game.claimKey(key.player))
+          && "true".equals(game.get(key.player+".paid")));
+      Receipt receipt=new Receipt(key,game.num(key.player+".claimAmount"));
+      try(var ch=java.nio.channels.FileChannel.open(Path.of(history+".lock"),StandardOpenOption.CREATE,
+          StandardOpenOption.WRITE);var lock=ch.lock()){
+        var h=read(history);
+        if(!h.add(receipt))return false;
+        h.write(history);return true;
+      }
+    }
+  }
   private boolean needsRegistration;
   private void validateIdentity(boolean migrate)throws IOException{
     boolean old=migrate && !"7".equals(get("version"));
@@ -590,6 +670,9 @@ public class Mill {
     require(!a.instance.equals(b.instance) && a.scenario.equals(b.scenario) &&
         a.stage.equals(b.stage) && a.player.equals(b.player));
     Map<ClaimKey,Integer> receipts=new HashMap<>();
+    Path history=dir.resolve("rewards");
+    RewardHistory.create(history);
+    try{RewardHistory.collect(history,one,a);throw new AssertionError();}catch(IllegalArgumentException expected){}
     Receipt first=claim(one,a,Channel.NPC);
     receipts.putIfAbsent(first.key,first.amount);
     byte[] untouched=Files.readAllBytes(two);
@@ -603,6 +686,23 @@ public class Mill {
       for(Receipt r:List.of(npc.get(),book.get(),claim(one,a,Channel.BOOK)))
         receipts.putIfAbsent(r.key,r.amount);
     }
+    require(RewardHistory.collect(history,two,b));
+    try{RewardHistory.collect(history,two,a);throw new AssertionError();}catch(IllegalArgumentException expected){}
+    require(RewardHistory.read(history).earned("p1")==25);
+    try(var pool=Executors.newFixedThreadPool(2)){
+      var x=pool.submit(()->RewardHistory.collect(history,one,a));
+      var y=pool.submit(()->RewardHistory.collect(history,one,a));
+      require(x.get()!=y.get());
+    }
+    byte[] stable=Files.readAllBytes(history);
+    require(!RewardHistory.collect(history,two,b) && Arrays.equals(stable,Files.readAllBytes(history)));
+    var recoveredHistory=RewardHistory.read(history);
+    require(recoveredHistory.size()==2 && recoveredHistory.earned("p1")==50 && recoveredHistory.earned("p2")==0);
+    try{recoveredHistory.add(new Receipt(a,24));throw new AssertionError();}catch(IOException expected){}
+    stable[9]^=1;
+    Path damagedHistory=dir.resolve("damaged-history");Files.write(damagedHistory,stable);
+    try{RewardHistory.collect(damagedHistory,one,a);throw new AssertionError();}catch(IOException expected){}
+    require(Arrays.equals(stable,Files.readAllBytes(damagedHistory)));
     require(receipts.size()==2 && receipts.values().stream().mapToInt(Integer::intValue).sum()==50);
     for(Path path:List.of(one,two)){
       var w=open(path);
