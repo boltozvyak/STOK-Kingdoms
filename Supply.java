@@ -150,9 +150,10 @@ public class Supply {
       return new Balances((int)stock,(int)free,(int)cargo,(int)received,(int)cash,(int)escrow,(int)revenue);
     }
     private static boolean valid(String id){return id!=null && id.matches("[A-Za-z0-9_-]{1,64}");}
-    private static Book read(Path path)throws IOException{
+    private static Book read(Path path)throws IOException{return read(path,false);}
+    private static Book read(Path path,boolean required)throws IOException{
       var b=new Book();
-      if(Files.notExists(path)){
+      if(!required && Files.notExists(path)){
         if(!Files.notExists(workspace(path).resolve("committed")))throw new IOException("missing committed book");
         return b;
       }
@@ -192,6 +193,7 @@ public class Supply {
     private static void markCommitted(Path path)throws IOException{
       Path marker=workspace(path).resolve("committed");
       if(Files.notExists(marker))Files.createFile(marker);
+      if(!Files.isRegularFile(marker,LinkOption.NOFOLLOW_LINKS))throw new IOException("invalid book marker");
     }
     private void write(Path path,Path tmp)throws IOException{
       var bytes=new ByteArrayOutputStream();
@@ -214,6 +216,23 @@ public class Supply {
       }finally{Files.deleteIfExists(tmp);}
     }
     static Balances inspect(Path file)throws IOException{return read(file).balances();}
+    static Balances inspectExisting(Path file)throws IOException{
+      return read(file,true).balances();
+    }
+    // The first committed snapshot is empty. No inventory can move until its marker exists.
+    private static void initialize(Path path,Path tmp)throws IOException{
+      if(Files.notExists(path))new Book().write(path,tmp);
+      markCommitted(path);
+    }
+    static synchronized void create(Path file)throws IOException{
+      Path path=file.toAbsolutePath().normalize();
+      try(var channel=java.nio.channels.FileChannel.open(Path.of(path+".lock"),
+          StandardOpenOption.CREATE,StandardOpenOption.WRITE);var lock=channel.lock()){
+        if(!Files.notExists(path))throw new FileAlreadyExistsException(path.toString());
+        read(path); // refuse recreation when a previously committed book is missing
+        initialize(path,prepare(path));
+      }
+    }
     static Order reserve(Path file,String id,int qty,int price)throws IOException{
       return apply(file,id,Phase.RESERVED,qty,price);
     }
@@ -242,11 +261,23 @@ public class Supply {
           }
           next=new Order(old.qty,old.price,action);
         }
-        b.orders.put(id,next);b.balances();b.write(path,tmp);markCommitted(path);return next;
+        b.orders.put(id,next);b.balances();
+        initialize(path,tmp);
+        b.write(path,tmp);
+        return next;
       }
     }
   }
   static void testBook(Path dir)throws Exception{
+    Path fresh=dir.resolve("fresh");
+    try{Book.inspectExisting(fresh);throw new AssertionError();}catch(IOException expected){}
+    Book.create(fresh);check(Book.inspectExisting(fresh).free()==150);
+    try{Book.create(fresh);throw new AssertionError();}catch(FileAlreadyExistsException expected){}
+    Book.reserve(fresh,"one",120,2);
+    check(Book.inspectExisting(fresh).escrow()==240);
+    Files.move(fresh,dir.resolve("fresh.backup"));
+    try{Book.create(fresh);throw new AssertionError();}catch(IOException expected){}
+    check(Files.notExists(fresh));
     Path transit=dir.resolve("transit"),completed=dir.resolve("completed");
     for(Path p:List.of(transit,completed)){
       Book.reserve(p,"trip",120,2);Book.ship(p,"trip");
