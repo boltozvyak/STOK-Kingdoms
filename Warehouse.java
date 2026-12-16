@@ -339,6 +339,15 @@ public final class Warehouse {
       }
     }
   }
+  enum Status { ABSENT, CONFIRMED, CONFLICT }
+  // Point-in-time observation only. An absent request may still be in flight.
+  static Status status(Path path,String id,Action action,String item,int quantity)throws IOException{
+    require(id!=null && !id.isBlank() && !id.startsWith("@mine/") && action!=null &&
+        action!=Action.SHIFT && item!=null && !item.isBlank() && quantity>0);
+    Transfer stored=open(path).journal.get(id);
+    if(stored==null)return Status.ABSENT;
+    return stored.equals(new Transfer(action,item,quantity))?Status.CONFIRMED:Status.CONFLICT;
+  }
   // Acknowledge a transfer only after its journal entry has committed.
   static boolean commit(Path path,String id,Action action,String item,int quantity)throws IOException{
     return submit(path,()->{
@@ -437,9 +446,17 @@ public final class Warehouse {
     }
     try{commit(file,"burst0",Action.TAKE,STONE,2);throw new AssertionError();}
     catch(IllegalArgumentException expected){check(queues.isEmpty());}
+    byte[] afterBurst=Files.readAllBytes(file);
+    check(status(file,"burst0",Action.TAKE,STONE,1)==Status.CONFIRMED);
+    check(status(file,"burst0",Action.TAKE,STONE,2)==Status.CONFLICT);
+    check(status(file,"burst0",Action.RECEIVE,STONE,1)==Status.CONFLICT);
+    check(status(file,"burst0",Action.TAKE,unknown,1)==Status.CONFLICT);
+    check(status(file,"missing",Action.TAKE,STONE,1)==Status.ABSENT);
+    check(Arrays.equals(afterBurst,Files.readAllBytes(file)));
     Path bad=file.resolveSibling("bad");
     committed[10]^=1;Files.write(bad,committed);
     try{open(bad);throw new AssertionError();}catch(IOException expected){}
+    try{status(bad,"missing",Action.TAKE,STONE,1);throw new AssertionError();}catch(IOException expected){}
     System.out.println("PASS warehouse quotas, quarantine, replay, concurrent deliveries");
   }
 }
