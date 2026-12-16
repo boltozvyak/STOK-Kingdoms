@@ -4,6 +4,17 @@ import java.nio.file.*;
 
 /** Single settlement. All externally visible stock views are immutable. */
 public final class Warehouse {
+  static final class Stale extends IOException {
+    Stale(){super("stale warehouse");}
+  }
+  interface Attempt<T>{T run()throws IOException;}
+  // Only replay immutable requests that reopen the warehouse on every attempt.
+  static <T> T retryConflict(Attempt<T> request)throws IOException{
+    for(int attempt=1;;attempt++){
+      try{return request.run();}
+      catch(Stale conflict){if(attempt>=3)throw conflict;}
+    }
+  }
   enum Group { FOOD, BUILDING, ORE, QUEST }
   enum Use { CONSUMPTION, CONSTRUCTION, TRADE }
   record Rule(Group group,Use use){
@@ -293,7 +304,7 @@ public final class Warehouse {
       try(var channel=java.nio.channels.FileChannel.open(Path.of(file+".lock"),StandardOpenOption.CREATE,
           StandardOpenOption.WRITE);var lock=channel.lock()){
         byte[] disk=Files.notExists(file)?null:Files.readAllBytes(file);
-        if(!Arrays.equals(disk,baseline))throw new IOException("stale warehouse");
+        if(!Arrays.equals(disk,baseline))throw new Stale();
         if(Arrays.equals(disk,next))return;
         Path tmp=Files.createTempFile(file.getParent(),"warehouse-",".tmp");
         try{
@@ -310,10 +321,12 @@ public final class Warehouse {
   }
   // Acknowledge a transfer only after its journal entry has committed.
   static boolean commit(Path path,String id,Action action,String item,int quantity)throws IOException{
-    Warehouse copy=open(path);
-    if(!copy.apply(id,action,item,quantity))return false;
-    copy.save(path);
-    return true;
+    return retryConflict(()->{
+      Warehouse copy=open(path);
+      if(!copy.apply(id,action,item,quantity))return false;
+      copy.save(path);
+      return true;
+    });
   }
   private static void check(boolean ok){if(!ok)throw new AssertionError();}
   private void rejected(String id,Action action,String item,int n){
@@ -366,7 +379,12 @@ public final class Warehouse {
     first.apply("sale",Action.TAKE,STONE,50);first.save(file);
     byte[] committed=Files.readAllBytes(file);
     stale.apply("other",Action.TAKE,STONE,60);
-    try{stale.save(file);throw new AssertionError();}catch(IOException expected){}
+    try{stale.save(file);throw new AssertionError();}catch(Stale expected){}
+    int[] calls={0};
+    try{retryConflict(()->{calls[0]++;throw new Stale();});throw new AssertionError();}
+    catch(Stale expected){check(calls[0]==3);}
+    try{retryConflict(()->{calls[0]++;throw new IOException("stale warehouse");});throw new AssertionError();}
+    catch(IOException expected){check(calls[0]==4);}
     check(Arrays.equals(committed,Files.readAllBytes(file)));
     var current=open(file);
     check(current.snapshot().available.get(STONE)==300 && current.snapshot().quarantine.get(unknown)==5);

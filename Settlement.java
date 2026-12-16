@@ -24,7 +24,7 @@ public final class Settlement {
       outputs.add(new Warehouse.Output(signature,Map.of(STONE,b.stone(),COMMON,b.common(),
           RARE,b.rare(),DIAMOND,b.diamond(),NETHERITE,b.netherite()),order));
     }
-    return Warehouse.receiveShifts(store,source,seed,first,outputs);
+    return Warehouse.retryConflict(()->Warehouse.receiveShifts(store,source,seed,first,outputs));
   }
   record Source(String id,long seed,Production.Level level,boolean building){}
   // Each day is the unit of allocation, regardless of the size of the catch-up call.
@@ -37,14 +37,14 @@ public final class Settlement {
         throw new IllegalArgumentException("invalid or duplicate mine");
     }
     var roster=List.copyOf(sorted.values());
-    return Warehouse.receiveCalendar(store,List.copyOf(sorted.keySet()),first,days,(day,index)->{
+    return Warehouse.retryConflict(()->Warehouse.receiveCalendar(store,List.copyOf(sorted.keySet()),first,days,(day,index)->{
       Source s=roster.get(index);
       var draws=new ArrayList<Production.Material>();
       var b=new Production.Mine(s.seed,day).work(s.level,day,s.level.blocks(),s.building,draws);
       var output=new Warehouse.Output(s.level+"|"+s.building,Map.of(STONE,b.stone(),COMMON,b.common(),
           RARE,b.rare(),DIAMOND,b.diamond(),NETHERITE,b.netherite()),draws.stream().map(Settlement::item).toList());
       return new Warehouse.DayOutput(s.seed,output);
-    });
+    }));
   }
   static String item(Production.Material material){
     return switch(material){
@@ -96,6 +96,25 @@ public final class Settlement {
     Path exact=dir.resolve("exact"),retry=dir.resolve("retry");
     create(exact,320,2);
     check(calendar(exact,three,0,6)==6);
+    Path early=Files.copy(exact,dir.resolve("sale-first"));
+    Path late=Files.copy(exact,dir.resolve("sale-last"));
+    check(Warehouse.commit(early,"sale",Warehouse.Action.TAKE,COMMON,2));
+    for(Path path:List.of(early,late))check(calendar(path,three,0,12)==6);
+    check(Warehouse.commit(late,"sale",Warehouse.Action.TAKE,COMMON,2));
+    check(Files.mismatch(early,late)!=-1);
+    try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)){
+      for(int n=0;n<24;n++){
+        Path race=Files.copy(exact,dir.resolve("race"+n));
+        var start=new java.util.concurrent.CyclicBarrier(2);
+        var sale=pool.submit(()->{start.await();return Warehouse.commit(race,"sale",Warehouse.Action.TAKE,COMMON,2);});
+        var days=pool.submit(()->{start.await();return calendar(race,three.reversed(),0,12);});
+        check(sale.get() && days.get()==6);
+        Path reference=Files.mismatch(early,race)==-1?early:late;
+        check(Files.mismatch(reference,race)==-1);
+        check(!Warehouse.commit(race,"sale",Warehouse.Action.TAKE,COMMON,2));
+        check(calendar(race,three,0,12)==0 && Files.mismatch(reference,race)==-1);
+      }
+    }
     Files.copy(exact,retry);
     for(int day=6;day<=72;day+=6){
       for(Path file:List.of(exact,retry)){
@@ -182,8 +201,7 @@ public final class Settlement {
       var barrier=new java.util.concurrent.CyclicBarrier(2);
       java.util.concurrent.Callable<Boolean> task=()->{
         barrier.await();
-        try{return mine(full,"mine_a",77,level,12,false);}
-        catch(IOException conflict){return mine(full,"mine_a",77,level,12,false);}
+        return mine(full,"mine_a",77,level,12,false);
       };
       var x=pool.submit(task);var y=pool.submit(task);
       check(x.get()!=y.get());
