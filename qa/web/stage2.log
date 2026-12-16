@@ -1,0 +1,13 @@
++ java -version
+openjdk version "21.0.13.1" 2026-11-17
+OpenJDK Runtime Environment (build 21.0.13.1+2-1-deb13u1-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13.1+2-1-deb13u1-Debian, mixed mode, sharing)
++ java -m jdk.compiler/com.sun.tools.javac.Main -encoding UTF-8 -d /tmp/tmp.zZuWwMKFru Mill.java Production.java Warehouse.java Settlement.java Supply.java Relocation.java /workspace/scratch/e9a26383aa5c/qa/web/LegacyWriter.java /workspace/scratch/e9a26383aa5c/qa/web/WebShifts.java /workspace/scratch/e9a26383aa5c/qa/web/WebStatus.java
++ java -ea -Djava.io.tmpdir=/tmp/tmp.zZuWwMKFru/tmp -cp /tmp/tmp.zZuWwMKFru WebStatus
+PASS W78 two JVMs ABSENT -> CONFIRMED / CONFLICT, halt=73, stock=319, receipts=1
++ java -ea -Djava.io.tmpdir=/tmp/tmp.zZuWwMKFru/tmp -cp /tmp/tmp.zZuWwMKFru WebShifts
+PASS W79 direct pairs=40 {APPLIED=40, STALE=40}
+PASS W79 submit pairs=40 {APPLIED=40, REPLAY=40}
+PASS W80 full + replay, gap, seed, quantity, composition, SHIFT status INVALID, corrupt file IO
+PASS W81 catchUp 1009 rejected; 1008+1 == 503+506; overlap=0
++ rm -rf -- /tmp/tmp.zZuWwMKFru

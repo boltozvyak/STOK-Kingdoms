@@ -61,7 +61,7 @@ public final class WebStatus {
         Path file = dir.resolve("warehouse");
         Settlement.create(file, 320, 1000);
         var child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-ea", "-cp", System.getProperty("java.class.path"), "WebStatus", "writer", file.toString())
+                "-ea", "-Djava.io.tmpdir=" + dir, "-cp", System.getProperty("java.class.path"), "WebStatus", "writer", file.toString())
                 .redirectError(ProcessBuilder.Redirect.INHERIT).start();
         try (var pool = Executors.newSingleThreadExecutor()) {
             try {
