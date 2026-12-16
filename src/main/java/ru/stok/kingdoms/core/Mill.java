@@ -1,3 +1,5 @@
+package ru.stok.kingdoms.core;
+
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -10,7 +12,7 @@ public class Mill {
   static final Properties rules=new Properties();
   static Properties messages(Path source)throws IOException{
     Properties text=new Properties();
-    try(var reader=Files.newBufferedReader(source)){text.load(reader);}
+    try(var reader=new StringReader(CoreData.text(source))){text.load(reader);}
     var arity=Map.of("opening",3,"terms",2,"evidence",2,"forged",0,"legal",0,"choice",3,"receipt",4);
     for(String key:arity.keySet()){
       if(text.getProperty(key,"").isBlank())throw new IOException(source+" missing "+key);
@@ -34,7 +36,7 @@ public class Mill {
   static int rule(String key){return Integer.parseInt(rules.getProperty(key));}
   record Edge(String from,String condition,String text,String label,int cost,String effect,String to,String reward,String log){}
   static List<Edge> read(Path file) throws IOException {
-    return parse(file,Files.readString(file));
+    return parse(file,CoreData.text(file));
   }
   record Chain(String id,String scope){
     boolean visible(String country){return scope.equals("local") || scope.equals("country:"+country);}
@@ -148,7 +150,7 @@ public class Mill {
   }
   Mill(Path path,long seed,Path source)throws IOException{
     this(path,new Properties());
-    put("scenario",Files.readString(source));
+    put("scenario",CoreData.text(source));
     for(String k: rules.stringPropertyNames()) put("cfg."+k,rules.getProperty(k));
     var r=new Random(seed);
     put("truth",r.nextInt(2)); put("modifier",r.nextInt(21)-10);
@@ -862,7 +864,7 @@ public class Mill {
     try{r.run();throw new AssertionError();}catch(IllegalArgumentException expected){}
   }
   public static void main(String[] args)throws Exception{
-    try(var in=Files.newInputStream(Path.of("data/rules.properties"))){rules.load(in);}
+    try(var in=CoreData.stream(Path.of("data/rules.properties"))){rules.load(in);}
     var text=messages(Path.of("data/messages_ru.properties"));
     boolean test=args.length>0;
     Path dir=Files.createTempDirectory("mill");
@@ -1156,7 +1158,7 @@ public class Mill {
       require(recovered.achievement("B","p1","p2").isEmpty());
       require(recovered.rumor("p2").orElseThrow().equals(recovered.edges.stream()
           .filter(e->e.effect.equals("battle")).findFirst().orElseThrow().log));
-      String good=Files.readString(script);
+      String good=CoreData.text(script);
       try{
         parse(script,good.replace("start|always","start|evidence"));
         throw new AssertionError("inspect requires its own evidence");

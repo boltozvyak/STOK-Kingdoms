@@ -1,3 +1,5 @@
+package ru.stok.kingdoms.core;
+
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -27,7 +29,7 @@ public final class Production {
     }
   }
   static List<Level> load(Path file)throws IOException{
-    var lines=Files.readAllLines(file);
+    var lines=CoreData.text(file).lines().toList();
     if(lines.size()!=13 || !lines.getFirst().equals("level,logs,blocks,common,rare,diamond,netherite,costTenths"))
       throw new IOException("expected production header and twelve levels");
     var levels=new ArrayList<Level>();
