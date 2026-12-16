@@ -100,8 +100,9 @@ public final class Warehouse {
     return true;
   }
   // Use a private copy of the warehouse so a failed shift cannot expose partial stock.
-  record Output(String signature,Map<String,Integer> goods){
-    Output{goods=Map.copyOf(goods);}
+  record Output(String signature,Map<String,Integer> goods,List<String> oreOrder){
+    Output(String signature,Map<String,Integer> goods){this(signature,goods,List.of());}
+    Output{goods=Map.copyOf(goods);oreOrder=List.copyOf(oreOrder);}
   }
   static boolean receiveShift(Path file,String mine,long seed,long shift,String signature,Map<String,Integer> goods)throws IOException{
     return receiveShifts(file,mine,seed,shift,List.of(new Output(signature,goods)))==1;
@@ -112,12 +113,12 @@ public final class Warehouse {
     Warehouse copy=open(file);
     int added=0;
     for(Output output:shifts){
-      if(copy.acceptShift(mine,seed,first++,output.signature,output.goods))added++;
+      if(copy.acceptShift(mine,seed,first++,output.signature,output.goods,output.oreOrder))added++;
     }
     if(added>0)copy.save(file);
     return added;
   }
-  private boolean acceptShift(String mine,long seed,long shift,String signature,Map<String,Integer> goods){
+  private boolean acceptShift(String mine,long seed,long shift,String signature,Map<String,Integer> goods,List<String> oreOrder){
     require(mine!=null && mine.matches("[a-z0-9_]{1,48}") && shift>=0 && shift<Long.MAX_VALUE);
     require(signature!=null && !signature.isBlank());
     signature=seed+"|"+signature+"|"+new TreeMap<>(goods);
@@ -127,7 +128,22 @@ public final class Warehouse {
       require(previous!=null && previous.action==Action.SHIFT && previous.item.startsWith(seed+"|"));
     }
     if(!recordTransfer(id,Action.SHIFT,signature,1))return false;
-    for(var e:new TreeMap<>(goods).entrySet()){
+    var acceptedGoods=new TreeMap<>(goods);
+    if(!oreOrder.isEmpty()){
+      // The remaining ore slots go to the earliest actual draws, without another roll.
+      var counts=new HashMap<String,Integer>();
+      for(String item:oreOrder){
+        require(rules.containsKey(item) && rules.get(item).group==Group.ORE);
+        counts.merge(item,1,Integer::sum);
+      }
+      for(var e:counts.entrySet()){
+        require(e.getValue().equals(goods.get(e.getKey())));
+        acceptedGoods.put(e.getKey(),0);
+      }
+      int slots=Math.min(room(oreOrder.getFirst()),oreOrder.size());
+      for(int i=0;i<slots;i++)acceptedGoods.merge(oreOrder.get(i),1,Integer::sum);
+    }
+    for(var e:acceptedGoods.entrySet()){
       require(rules.containsKey(e.getKey()) && e.getValue()>=0);
       int accepted=Math.min(e.getValue(),room(e.getKey()));
       if(accepted>0)require(recordTransfer(id+"/"+e.getKey(),Action.RECEIVE,e.getKey(),accepted));

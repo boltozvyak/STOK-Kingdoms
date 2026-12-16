@@ -50,11 +50,18 @@ public final class Production {
     }
     synchronized long nextShift(){return next;}
     synchronized Batch work(Level level,long shift,int stoneRoom,boolean building){
+      return work(level,shift,stoneRoom,building,null);
+    }
+    synchronized Batch work(Level level,long shift,int stoneRoom,boolean building,List<Material> oreOrder){
       if(shift!=next || shift==Long.MAX_VALUE || stoneRoom<0 || level==null)
         throw new IllegalArgumentException("shift or capacity");
       var random=new SplittableRandom(seed+0xD1342543DE82EF95L*shift);
       int[] counts=new int[Material.values().length];
-      if(!building)for(int i=0;i<level.blocks;i++)counts[level.roll(random.nextInt(SCALE)).ordinal()]++;
+      if(!building)for(int i=0;i<level.blocks;i++){
+        Material result=level.roll(random.nextInt(SCALE));
+        counts[result.ordinal()]++;
+        if(oreOrder!=null && result!=Material.STONE)oreOrder.add(result);
+      }
       int kept=Math.min(stoneRoom,counts[0]);
       next++;
       return new Batch(shift,kept,counts[0]-kept,counts[1],counts[2],counts[3],counts[4]);

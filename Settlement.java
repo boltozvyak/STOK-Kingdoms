@@ -18,11 +18,22 @@ public final class Settlement {
     var outputs=new ArrayList<Warehouse.Output>(count);
     String signature=level+"|"+building;
     for(int i=0;i<count;i++){
-      var b=mine.work(level,first+i,level.blocks(),building);
+      var draws=new ArrayList<Production.Material>();
+      var b=mine.work(level,first+i,level.blocks(),building,draws);
+      var order=draws.stream().map(Settlement::item).toList();
       outputs.add(new Warehouse.Output(signature,Map.of(STONE,b.stone(),COMMON,b.common(),
-          RARE,b.rare(),DIAMOND,b.diamond(),NETHERITE,b.netherite())));
+          RARE,b.rare(),DIAMOND,b.diamond(),NETHERITE,b.netherite()),order));
     }
     return Warehouse.receiveShifts(store,source,seed,first,outputs);
+  }
+  static String item(Production.Material material){
+    return switch(material){
+      case COMMON -> COMMON;
+      case RARE -> RARE;
+      case DIAMOND -> DIAMOND;
+      case NETHERITE -> NETHERITE;
+      case STONE -> STONE;
+    };
   }
   static void check(boolean condition){if(!condition)throw new AssertionError();}
   static void create(Path store,int stone,int ore)throws IOException{
@@ -70,6 +81,22 @@ public final class Settlement {
       var x=pool.submit(task);var y=pool.submit(task);
       check(x.get()!=y.get());
       check(!mine(full,"mine_a",77,level,12,false));
+    }
+    // Independently reconstruct the first shift in draw order for each remaining ore capacity.
+    var expectedOrder=new ArrayList<String>();
+    var rng=new SplittableRandom(77);
+    for(int i=0;i<level.blocks();i++){
+      String id=item(level.roll(rng.nextInt(Production.SCALE)));
+      if(!id.equals(STONE))expectedOrder.add(id);
+    }
+    for(int room=0;room<=expectedOrder.size()+1;room++){
+      Path limited=dir.resolve("capacity"+room);
+      create(limited,320,room);
+      check(mine(limited,"mine",77,level,0,false));
+      var expected=new HashMap<String,Integer>();expected.put(STONE,320);
+      expectedOrder.stream().limit(room).forEach(id->expected.merge(id,1,Integer::sum));
+      check(Warehouse.open(limited).snapshot().available().equals(expected));
+      check(!mine(limited,"mine",77,level,0,false));
     }
     Path whole=dir.resolve("whole"),split=dir.resolve("split");
     create(whole,0,Integer.MAX_VALUE);create(split,0,Integer.MAX_VALUE);
