@@ -336,6 +336,7 @@ public class Mill {
     Mill w=open(file);
     ClaimKey key=w.claimKey(player);
     if(w.needsRegistration)w.save();
+    else if(key.instance.version()==3)w.save(true);
     return key;
   }
   static synchronized Receipt claim(Path file,ClaimKey expected,Channel channel)throws IOException{
@@ -454,16 +455,52 @@ public class Mill {
     }
   }
   private boolean needsRegistration;
+  private Path slotFile()throws IOException{
+    Path real=path.toRealPath();
+    return real.resolveSibling(real.getFileName()+".legacy-id");
+  }
+  private static String slotRecord(Path file,UUID id){
+    String name=file.getFileName().toString();
+    if(File.separatorChar==92)name=name.toLowerCase(Locale.ROOT);
+    var crc=new CRC32();
+    crc.update((name+"\0"+id).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    return id+" "+crc.getValue();
+  }
+  private UUID legacySlot()throws IOException{
+    Path file=slotFile();
+    if(Files.notExists(file)){
+      // Preserve the original v7 mapping on the first upgrade in place.
+      String slot=path.toRealPath().toString();
+      if(File.separatorChar==92)slot=slot.toLowerCase(Locale.ROOT);
+      return UUID.nameUUIDFromBytes(("STOK/legacy-slot/v1/"+slot)
+          .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+    String record=Files.readString(file);
+    try{
+      UUID id=UUID.fromString(record.split(" ",2)[0]);
+      if(id.version()!=3 || !record.equals(slotRecord(file,id)))throw new IOException("invalid legacy mapping");
+      return id;
+    }catch(IllegalArgumentException e){throw new IOException("invalid legacy mapping",e);}
+  }
+  private void persistSlot()throws IOException{
+    UUID id=UUID.fromString(get("instance"));
+    if(id.version()!=3)return;
+    Path file=slotFile();
+    if(!Files.notExists(file)){
+      if(!legacySlot().equals(id))throw new IOException("legacy slot conflict");
+      return;
+    }
+    Path tmp=Files.createTempFile(file.getParent(),"slot-",".tmp");
+    try{
+      Files.writeString(tmp,slotRecord(file,id),StandardOpenOption.WRITE,StandardOpenOption.SYNC);
+      Files.move(tmp,file,ATOMIC_MOVE);
+    }finally{Files.deleteIfExists(tmp);}
+  }
   private void validateIdentity(boolean migrate)throws IOException{
     boolean old=migrate && !"7".equals(get("version"));
     if(old){
       if(get("instance")!=null)throw new IOException("mixed instance format");
-      // Legacy saves lack an instance ID. The canonical slot, not the file
-      // contents or timestamps, identifies this migration across restores.
-      String slot=path.toRealPath().toString();
-      if(File.separatorChar==92)slot=slot.toLowerCase(Locale.ROOT);
-      put("instance",UUID.nameUUIDFromBytes(("STOK/legacy-slot/v1/"+slot)
-          .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+      put("instance",legacySlot());
       needsRegistration=true;
     }
     try{
@@ -642,6 +679,9 @@ public class Mill {
     }catch(NumberFormatException e){throw new IOException("invalid peace amount",e);}
   }
   synchronized void save() throws IOException {
+    save(false);
+  }
+  private synchronized void save(boolean mappingOnly) throws IOException {
     if(chain==null)loadChain(script);
     if(!chain.equals(header(script,get("scenario"))) || !chain.visible(get("p1.side"))
         || (get("p2.side")!=null && !chain.visible(get("p2.side"))))throw new IOException("chain mismatch");
@@ -653,6 +693,8 @@ public class Mill {
           StandardOpenOption.CREATE,StandardOpenOption.WRITE);var lock=channel.lock()){
         byte[] disk=Files.exists(path)?Files.readAllBytes(path):null;
         if(!Arrays.equals(disk,baseline)) throw new IOException("stale snapshot");
+        persistSlot();
+        if(mappingOnly)return;
         writeLocked();
         baseline=Files.readAllBytes(path);
       }
@@ -761,26 +803,42 @@ public class Mill {
     require(RewardHistory.read(rebuilt).earned("p1")==50 && RewardHistory.read(rebuilt).earned("p2")==30);
     require(Arrays.equals(originalOne,Files.readAllBytes(one)) && Arrays.equals(originalTwo,Files.readAllBytes(two)));
     require(RewardHistory.reconcile(history,registry)==1 && RewardHistory.read(history).size()==3);
-    var old=new Mill(dir.resolve("legacy-v6"),(Properties)open(one).s.clone());
+    Path world=Files.createDirectory(dir.resolve("legacy-world"));
+    var old=new Mill(world.resolve("legacy-v6"),(Properties)open(one).s.clone());
     old.put("version",6);old.s.remove("instance");old.s.remove("p1.claimInstance");
     old.writeLocked();
     byte[] v6=Files.readAllBytes(old.path);
     ClaimKey migrated=register(old.path,"p1");
+    byte[] firstUpgrade=Files.readAllBytes(old.path);
+    Files.move(old.slotFile(),dir.resolve("saved-mapping"));
     require(register(old.path,"p1").equals(migrated) && open(old.path).num("version")==7);
+    require(Files.mismatch(old.slotFile(),dir.resolve("saved-mapping"))==-1);
+    require(Arrays.equals(firstUpgrade,Files.readAllBytes(old.path)));
+    require(Arrays.equals(v6,Files.readAllBytes(Path.of(old.path+".bak"))));
     require(claim(old.path,migrated,Channel.BOOK).amount==25 && open(old.path).num("p1")==115);
-    Path legacyHistory=dir.resolve("legacy-history");
+    Path legacyHistory=world.resolve("legacy-history");
     RewardHistory.create(legacyHistory);
     require(RewardHistory.collect(legacyHistory,old.path,migrated));
     byte[] recorded=Files.readAllBytes(legacyHistory);
     Files.write(old.path,v6);
-    ClaimKey same=register(dir.resolve(".").resolve(old.path.getFileName()),"p1");
+    ClaimKey same=register(world.resolve(".").resolve(old.path.getFileName()),"p1");
     require(same.equals(migrated) && !RewardHistory.collect(legacyHistory,old.path,same));
     require(Arrays.equals(recorded,Files.readAllBytes(legacyHistory)));
     require(RewardHistory.read(legacyHistory).size()==1 && RewardHistory.read(legacyHistory).earned("p1")==25);
-    Path independent=Files.write(dir.resolve("legacy-other"),v6);
+    Path moved=Files.move(world,dir.resolve("relocated-world"));
+    legacyHistory=moved.resolve("legacy-history");
+    Path restored=Files.write(moved.resolve("legacy-v6"),v6);
+    require(register(restored,"p1").equals(migrated));
+    require(!RewardHistory.collect(legacyHistory,restored,migrated));
+    require(Arrays.equals(recorded,Files.readAllBytes(legacyHistory)) && RewardHistory.read(legacyHistory).earned("p1")==25);
+    Path independent=Files.write(moved.resolve("legacy-other"),v6);
     ClaimKey another=register(independent,"p1");
     require(!another.equals(same) && RewardHistory.collect(legacyHistory,independent,another));
     require(RewardHistory.read(legacyHistory).size()==2 && RewardHistory.read(legacyHistory).earned("p1")==50);
+    Files.write(restored,v6);
+    Files.writeString(restored.resolveSibling("legacy-v6.legacy-id"),"broken");
+    try{register(restored,"p1");throw new AssertionError();}catch(IOException expected){}
+    require(Arrays.equals(v6,Files.readAllBytes(restored)) && RewardHistory.read(legacyHistory).earned("p1")==50);
   }
   static void testAward(Path file,String player,String id,int rev)throws IOException{
     byte[] original=Files.readAllBytes(file);
