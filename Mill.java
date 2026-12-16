@@ -420,12 +420,36 @@ public class Mill {
       Mill game=open(quest);
       require(key!=null && !game.needsRegistration && key.equals(game.claimKey(key.player))
           && "true".equals(game.get(key.player+".paid")));
-      Receipt receipt=new Receipt(key,game.num(key.player+".claimAmount"));
+      return append(history,List.of(new Receipt(key,game.num(key.player+".claimAmount"))),Set.of())==1;
+    }
+    // Only caller-registered live snapshots participate. Never scan backup files.
+    static synchronized int reconcile(Path history,Map<UUID,Path> registered)throws IOException{
+      var receipts=new ArrayList<Receipt>();
+      var sources=Map.copyOf(registered);
+      for(var entry:sources.entrySet()){
+        Mill game=open(entry.getValue());
+        if(game.needsRegistration || !entry.getKey().toString().equals(game.get("instance")))
+          throw new IOException("unregistered quest instance");
+        for(String player:List.of("p1","p2")){
+          if("true".equals(game.get(player+".paid")))
+            receipts.add(new Receipt(game.claimKey(player),game.num(player+".claimAmount")));
+        }
+      }
+      return append(history,receipts,sources.keySet());
+    }
+    private static int append(Path history,List<Receipt> receipts,Set<UUID> checked)throws IOException{
       try(var ch=java.nio.channels.FileChannel.open(Path.of(history+".lock"),StandardOpenOption.CREATE,
           StandardOpenOption.WRITE);var lock=ch.lock()){
         var h=read(history);
-        if(!h.add(receipt))return false;
-        h.write(history);return true;
+        var confirmed=new HashSet<ClaimKey>();
+        for(Receipt receipt:receipts)confirmed.add(receipt.key);
+        for(ClaimKey existing:h.entries.keySet())
+          if(checked.contains(existing.instance) && !confirmed.contains(existing))
+            throw new IOException("quest snapshot missing recorded payout");
+        int added=0;
+        for(Receipt receipt:receipts)if(h.add(receipt))added++;
+        if(added!=0)h.write(history);
+        return added;
       }
     }
   }
@@ -673,6 +697,7 @@ public class Mill {
     Path history=dir.resolve("rewards");
     RewardHistory.create(history);
     try{RewardHistory.collect(history,one,a);throw new AssertionError();}catch(IllegalArgumentException expected){}
+    Path beforeClaim=Files.copy(one,dir.resolve("unpaid-copy"));
     Receipt first=claim(one,a,Channel.NPC);
     receipts.putIfAbsent(first.key,first.amount);
     byte[] untouched=Files.readAllBytes(two);
@@ -710,6 +735,26 @@ public class Mill {
       w.put("instance",UUID.randomUUID());
       try{w.save();throw new AssertionError();}catch(IOException expected){}
     }
+    Path rebuilt=dir.resolve("rebuilt");
+    RewardHistory.create(rebuilt);
+    var registry=Map.of(a.instance,one,b.instance,two);
+    ClaimKey secondPlayer=register(two,"p2");
+    claim(two,secondPlayer,Channel.BOOK);
+    byte[] originalOne=Files.readAllBytes(one),originalTwo=Files.readAllBytes(two);
+    byte[] emptyHistory=Files.readAllBytes(rebuilt);
+    try{RewardHistory.reconcile(rebuilt,Map.of(a.instance,one,b.instance,one));throw new AssertionError();}
+    catch(IOException expected){}
+    require(Arrays.equals(emptyHistory,Files.readAllBytes(rebuilt)));
+    require(RewardHistory.reconcile(rebuilt,registry)==3);
+    byte[] complete=Files.readAllBytes(rebuilt);
+    try{RewardHistory.reconcile(rebuilt,Map.of(a.instance,beforeClaim));throw new AssertionError();}
+    catch(IOException expected){}
+    require(Arrays.equals(complete,Files.readAllBytes(rebuilt)));
+    require(RewardHistory.reconcile(rebuilt,Map.of(b.instance,two))==0);
+    require(RewardHistory.reconcile(rebuilt,registry)==0 && Arrays.equals(complete,Files.readAllBytes(rebuilt)));
+    require(RewardHistory.read(rebuilt).earned("p1")==50 && RewardHistory.read(rebuilt).earned("p2")==30);
+    require(Arrays.equals(originalOne,Files.readAllBytes(one)) && Arrays.equals(originalTwo,Files.readAllBytes(two)));
+    require(RewardHistory.reconcile(history,registry)==1 && RewardHistory.read(history).size()==3);
     var old=new Mill(dir.resolve("legacy-v6"),(Properties)open(one).s.clone());
     old.put("version",6);old.s.remove("instance");old.s.remove("p1.claimInstance");
     old.writeLocked();
