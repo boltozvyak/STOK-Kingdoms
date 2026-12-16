@@ -9,7 +9,7 @@ public final class Warehouse {
   record Rule(Group group,Use use){
     Rule{Objects.requireNonNull(group);Objects.requireNonNull(use);}
   }
-  enum Action { RECEIVE, TAKE, RETURN }
+  enum Action { RECEIVE, TAKE, RETURN, SHIFT }
   record Transfer(Action action,String item,int quantity){}
   record Snapshot(Map<String,Integer> available,Map<String,Integer> quarantine,Map<String,Transfer> receipts){
     Snapshot{
@@ -52,7 +52,7 @@ public final class Warehouse {
   static Warehouse restore(Map<String,Rule> allowed,Map<Group,Integer> quotas,int blocksPerShift,
                            int ordered,Map<String,Integer> initial,Snapshot saved){
     var result=new Warehouse(allowed,quotas,blocksPerShift,ordered,initial);
-    saved.receipts.forEach((id,t)->result.apply(id,t.action,t.item,t.quantity));
+    saved.receipts.forEach((id,t)->result.recordTransfer(id,t.action,t.item,t.quantity));
     require(result.snapshot().equals(saved));
     return result;
   }
@@ -71,10 +71,18 @@ public final class Warehouse {
   }
   // A replay acknowledges the previous transfer but authorizes no new movement.
   synchronized boolean apply(String id,Action action,String item,int quantity){
+    require(action!=Action.SHIFT && id!=null && !id.startsWith("@mine/"));
+    return recordTransfer(id,action,item,quantity);
+  }
+  private boolean recordTransfer(String id,Action action,String item,int quantity){
     require(id!=null && !id.isBlank() && action!=null && item!=null && quantity>0);
     Transfer requested=new Transfer(action,item,quantity);
     Transfer prior=journal.get(id);
     if(prior!=null){require(prior.equals(requested));return false;}
+    if(action==Action.SHIFT){
+      require(id.startsWith("@mine/") && !item.isBlank() && quantity==1);
+      journal.put(id,requested);cached=null;return true;
+    }
     boolean held=action==Action.RETURN;
     if(!held)require(rules.containsKey(item));
     var balances=new HashMap<>(held?quarantine:available);
@@ -89,6 +97,27 @@ public final class Warehouse {
     journal.put(id,requested);
     if(held)quarantine=balances;else available=balances;
     cached=null;
+    return true;
+  }
+  // Use a private copy of the warehouse so a failed shift cannot expose partial stock.
+  static boolean receiveShift(Path file,String mine,long seed,long shift,String signature,Map<String,Integer> goods)throws IOException{
+    require(mine!=null && mine.matches("[a-z0-9_]{1,48}") && shift>=0 && shift<Long.MAX_VALUE);
+    require(signature!=null && !signature.isBlank());
+    goods=Map.copyOf(goods);
+    signature=seed+"|"+signature+"|"+new TreeMap<>(goods);
+    Warehouse w=open(file);
+    String prefix="@mine/"+mine+"/",id=prefix+shift;
+    if(shift>0){
+      Transfer previous=w.journal.get(prefix+(shift-1));
+      require(previous!=null && previous.action==Action.SHIFT && previous.item.startsWith(seed+"|"));
+    }
+    if(!w.recordTransfer(id,Action.SHIFT,signature,1))return false;
+    for(var e:new TreeMap<>(goods).entrySet()){
+      require(w.rules.containsKey(e.getKey()) && e.getValue()>=0);
+      int accepted=Math.min(e.getValue(),w.room(e.getKey()));
+      if(accepted>0)require(w.recordTransfer(id+"/"+e.getKey(),Action.RECEIVE,e.getKey(),accepted));
+    }
+    w.save(file);
     return true;
   }
   // The file stores the initial inventory and ordered journal once. Replaying
@@ -139,7 +168,7 @@ public final class Warehouse {
       var initial=new HashMap<String,Integer>();
       for(int i=count(in);i>0;i--)require(initial.put(in.readUTF(),in.readInt())==null);
       var w=new Warehouse(rules,quotas,blocks,ordered,initial);
-      for(int i=count(in);i>0;i--)require(w.apply(in.readUTF(),Action.valueOf(in.readUTF()),in.readUTF(),in.readInt()));
+      for(int i=count(in);i>0;i--)require(w.recordTransfer(in.readUTF(),Action.valueOf(in.readUTF()),in.readUTF(),in.readInt()));
       if(in.read()!=-1)throw new IOException("trailing warehouse data");
       w.baseline=bytes;
       return w;
