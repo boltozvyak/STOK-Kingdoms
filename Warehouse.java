@@ -1,4 +1,6 @@
 import java.util.*;
+import java.io.*;
+import java.nio.file.*;
 
 /** Single settlement. All externally visible stock views are immutable. */
 public final class Warehouse {
@@ -20,13 +22,19 @@ public final class Warehouse {
   private final Map<Group,Integer> limits;
   private final int stoneLimit;
   private static final String STONE="minecraft:cobblestone";
-  private Snapshot state;
+  private final int blocksPerShift,ordered;
+  private final Map<String,Integer> initial;
+  private final Map<String,Transfer> journal=new LinkedHashMap<>();
+  private Map<String,Integer> available,quarantine;
+  private Snapshot cached;
+  private byte[] baseline;
   private static void require(boolean ok){if(!ok)throw new IllegalArgumentException();}
   private static void itemId(String id){
     require(id!=null && id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"));
   }
   Warehouse(Map<String,Rule> allowed,Map<Group,Integer> quotas,int blocksPerShift,int ordered,
             Map<String,Integer> existing){
+    this.blocksPerShift=blocksPerShift;this.ordered=ordered;initial=Map.copyOf(existing);
     rules=Map.copyOf(allowed);limits=Map.copyOf(quotas);
     rules.keySet().forEach(Warehouse::itemId);
     for(Group g:Group.values())require(limits.getOrDefault(g,-1)>=0);
@@ -39,7 +47,7 @@ public final class Warehouse {
       (rules.containsKey(id)?stock:held).put(id,n);
     });
     // Existing excess is retained; a full category cannot accept further deliveries.
-    state=new Snapshot(stock,held,Map.of());
+    available=stock;quarantine=held;
   }
   static Warehouse restore(Map<String,Rule> allowed,Map<Group,Integer> quotas,int blocksPerShift,
                            int ordered,Map<String,Integer> initial,Snapshot saved){
@@ -48,25 +56,28 @@ public final class Warehouse {
     require(result.snapshot().equals(saved));
     return result;
   }
-  synchronized Snapshot snapshot(){return state;}
+  synchronized Snapshot snapshot(){
+    if(cached==null)cached=new Snapshot(available,quarantine,journal);
+    return cached;
+  }
   synchronized int room(String item){
     Rule rule=rules.get(item);
     if(rule==null)return 0;
     long left=limits.get(rule.group);
-    for(var e:state.available.entrySet())
+    for(var e:available.entrySet())
       if(rules.get(e.getKey()).group==rule.group)left-=e.getValue();
-    if(STONE.equals(item))left=Math.min(left,(long)stoneLimit-state.available.getOrDefault(item,0));
+    if(STONE.equals(item))left=Math.min(left,(long)stoneLimit-available.getOrDefault(item,0));
     return (int)Math.max(0,left);
   }
   // A replay acknowledges the previous transfer but authorizes no new movement.
   synchronized boolean apply(String id,Action action,String item,int quantity){
     require(id!=null && !id.isBlank() && action!=null && item!=null && quantity>0);
     Transfer requested=new Transfer(action,item,quantity);
-    Transfer prior=state.receipts.get(id);
+    Transfer prior=journal.get(id);
     if(prior!=null){require(prior.equals(requested));return false;}
     boolean held=action==Action.RETURN;
     if(!held)require(rules.containsKey(item));
-    var balances=new HashMap<>(held?state.quarantine:state.available);
+    var balances=new HashMap<>(held?quarantine:available);
     int before=balances.getOrDefault(item,0);
     if(action==Action.RECEIVE){
       require(quantity<=room(item));
@@ -75,8 +86,92 @@ public final class Warehouse {
       require(quantity<=before);
       if(quantity==before)balances.remove(item);else balances.put(item,before-quantity);
     }
-    var receipts=new LinkedHashMap<>(state.receipts);receipts.put(id,requested);
-    state=new Snapshot(held?state.available:balances,held?balances:state.quarantine,receipts);
+    journal.put(id,requested);
+    if(held)quarantine=balances;else available=balances;
+    cached=null;
+    return true;
+  }
+  // The file stores the initial inventory and ordered journal once. Replaying
+  // them reconstructs available and quarantined balances without a second ledger.
+  private static final int MAGIC=0x57485331;
+  private static int crc(byte[] bytes,int length){
+    var sum=new java.util.zip.CRC32C();sum.update(bytes,0,length);return (int)sum.getValue();
+  }
+  private byte[] encode()throws IOException{
+    var bytes=new ByteArrayOutputStream();
+    try(var out=new DataOutputStream(bytes)){
+      out.writeInt(MAGIC);out.writeInt(blocksPerShift);out.writeInt(ordered);
+      for(Group g:Group.values())out.writeInt(limits.get(g));
+      out.writeInt(rules.size());
+      for(var e:new TreeMap<>(rules).entrySet()){
+        out.writeUTF(e.getKey());out.writeUTF(e.getValue().group.name());out.writeUTF(e.getValue().use.name());
+      }
+      out.writeInt(initial.size());
+      for(var e:new TreeMap<>(initial).entrySet()){out.writeUTF(e.getKey());out.writeInt(e.getValue());}
+      out.writeInt(journal.size());
+      for(var e:journal.entrySet()){
+        Transfer t=e.getValue();
+        out.writeUTF(e.getKey());out.writeUTF(t.action.name());out.writeUTF(t.item);out.writeInt(t.quantity);
+      }
+      out.writeInt(crc(bytes.toByteArray(),bytes.size()));
+    }
+    return bytes.toByteArray();
+  }
+  private static int count(DataInputStream in)throws IOException{
+    int n=in.readInt();
+    if(n<0 || n>in.available()/6)throw new IOException("warehouse count");
+    return n;
+  }
+  static Warehouse open(Path file)throws IOException{
+    byte[] bytes=Files.readAllBytes(file);
+    if(bytes.length<4 || java.nio.ByteBuffer.wrap(bytes).getInt(bytes.length-4)!=crc(bytes,bytes.length-4))
+      throw new IOException("warehouse checksum");
+    try(var in=new DataInputStream(new ByteArrayInputStream(bytes,0,bytes.length-4))){
+      if(in.readInt()!=MAGIC)throw new IOException("warehouse version");
+      int blocks=in.readInt(),ordered=in.readInt();
+      var quotas=new EnumMap<Group,Integer>(Group.class);
+      for(Group group:Group.values())quotas.put(group,in.readInt());
+      var rules=new HashMap<String,Rule>();
+      for(int i=count(in);i>0;i--){
+        String id=in.readUTF();
+        require(rules.put(id,new Rule(Group.valueOf(in.readUTF()),Use.valueOf(in.readUTF())))==null);
+      }
+      var initial=new HashMap<String,Integer>();
+      for(int i=count(in);i>0;i--)require(initial.put(in.readUTF(),in.readInt())==null);
+      var w=new Warehouse(rules,quotas,blocks,ordered,initial);
+      for(int i=count(in);i>0;i--)require(w.apply(in.readUTF(),Action.valueOf(in.readUTF()),in.readUTF(),in.readInt()));
+      if(in.read()!=-1)throw new IOException("trailing warehouse data");
+      w.baseline=bytes;
+      return w;
+    }catch(IllegalArgumentException|ArithmeticException e){throw new IOException("invalid warehouse",e);}
+  }
+  synchronized void save(Path path)throws IOException{
+    Path file=path.toAbsolutePath().normalize();
+    byte[] next=encode();
+    synchronized(Warehouse.class){
+      try(var channel=java.nio.channels.FileChannel.open(Path.of(file+".lock"),StandardOpenOption.CREATE,
+          StandardOpenOption.WRITE);var lock=channel.lock()){
+        byte[] disk=Files.notExists(file)?null:Files.readAllBytes(file);
+        if(!Arrays.equals(disk,baseline))throw new IOException("stale warehouse");
+        if(Arrays.equals(disk,next))return;
+        Path tmp=Files.createTempFile(file.getParent(),"warehouse-",".tmp");
+        try{
+          try(var out=java.nio.channels.FileChannel.open(tmp,StandardOpenOption.WRITE)){
+            var buf=java.nio.ByteBuffer.wrap(next);
+            while(buf.hasRemaining())out.write(buf);
+            out.force(true);
+          }
+          Files.move(tmp,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+          baseline=next;
+        }finally{Files.deleteIfExists(tmp);}
+      }
+    }
+  }
+  // Acknowledge a transfer only after its journal entry has committed.
+  static boolean commit(Path path,String id,Action action,String item,int quantity)throws IOException{
+    Warehouse copy=open(path);
+    if(!copy.apply(id,action,item,quantity))return false;
+    copy.save(path);
     return true;
   }
   private static void check(boolean ok){if(!ok)throw new AssertionError();}
@@ -121,6 +216,33 @@ public final class Warehouse {
       restore(w.rules,w.limits,120,10,Map.of(unknown,9),new Snapshot(saved.available,Map.of(),saved.receipts));
       throw new AssertionError();
     }catch(IllegalArgumentException expected){}
+    Path file=Files.createTempDirectory("warehouse").resolve("inventory");
+    w.save(file);
+    Warehouse first=open(file),stale=open(file);
+    check(first.snapshot().equals(saved));
+    check(!first.apply("return",Action.RETURN,unknown,4));
+    check(!first.apply("take",Action.TAKE,STONE,20));
+    first.apply("sale",Action.TAKE,STONE,50);first.save(file);
+    byte[] committed=Files.readAllBytes(file);
+    stale.apply("other",Action.TAKE,STONE,60);
+    try{stale.save(file);throw new AssertionError();}catch(IOException expected){}
+    check(Arrays.equals(committed,Files.readAllBytes(file)));
+    var current=open(file);
+    check(current.snapshot().available.get(STONE)==300 && current.snapshot().quarantine.get(unknown)==5);
+    check(!current.apply("sale",Action.TAKE,STONE,50));
+    current.save(file);check(Arrays.equals(committed,Files.readAllBytes(file)));
+    check(saved.available.get(STONE)==350 && !saved.receipts.containsKey("sale"));
+    for(int i=0;i<1000;i++){
+      current.apply("in"+i,Action.RECEIVE,STONE,1);
+      current.apply("out"+i,Action.TAKE,STONE,1);
+    }
+    current.save(file);check(open(file).snapshot().equals(current.snapshot()));
+    check(commit(file,"last",Action.RETURN,unknown,5));
+    check(!commit(file,"last",Action.RETURN,unknown,5));
+    check(open(file).snapshot().quarantine.isEmpty());
+    Path bad=file.resolveSibling("bad");
+    committed[10]^=1;Files.write(bad,committed);
+    try{open(bad);throw new AssertionError();}catch(IOException expected){}
     System.out.println("PASS warehouse quotas, quarantine, replay, concurrent deliveries");
   }
 }
