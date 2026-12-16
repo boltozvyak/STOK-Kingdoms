@@ -32,20 +32,52 @@ public class Supply {
     }
     reserved=cargo=escrow=0; invariant();
   }
-  Supply restart(Path path)throws IOException{
-    Path tmp=Path.of(path+".tmp");
-    try(var d=new DataOutputStream(Files.newOutputStream(tmp))){
-      d.writeInt(1); d.writeUTF(phase.name());
-      for(int n:new int[]{seller,buyer,cash,escrow,revenue,cargo,reserved})d.writeInt(n);
+  private byte[] baseline;
+  final Site site=new Site();
+
+  synchronized void save(Path path)throws IOException{
+    invariant();site.audit();
+    var buffer=new ByteArrayOutputStream();
+    try(var d=new DataOutputStream(buffer)){
+      d.writeInt(2); d.writeUTF(phase.name());
+      for(int n:new int[]{seller,buyer,cash,escrow,revenue,cargo,reserved,
+          site.stock,site.staged,site.returns,site.built,site.mined,site.sold})d.writeInt(n);
+      d.writeBoolean(site.cancelled);
     }
-    Files.move(tmp,path,ATOMIC_MOVE,REPLACE_EXISTING);
+    byte[] next=buffer.toByteArray();
+    synchronized(Supply.class){
+      try(var channel=java.nio.channels.FileChannel.open(Path.of(path+".lock"),
+          StandardOpenOption.CREATE,StandardOpenOption.WRITE);var lock=channel.lock()){
+        byte[] disk=Files.exists(path)?Files.readAllBytes(path):null;
+        if(!Arrays.equals(disk,baseline) && !(baseline==null && disk!=null && disk.length==0))
+          throw new IOException("stale shipment");
+        Path tmp=Path.of(path+".tmp");
+        Files.write(tmp,next);
+        Files.move(tmp,path,ATOMIC_MOVE,REPLACE_EXISTING);
+        baseline=next;
+      }
+    }
+  }
+  static Supply open(Path path)throws IOException{
     var r=new Supply();
-    try(var d=new DataInputStream(Files.newInputStream(path))){
-      check(d.readInt()==1);r.phase=Phase.valueOf(d.readUTF());
+    r.baseline=Files.readAllBytes(path);
+    try(var d=new DataInputStream(new ByteArrayInputStream(r.baseline))){
+      int version=d.readInt();
+      if(version!=1 && version!=2)throw new IOException("shipment version");
+      r.phase=Phase.valueOf(d.readUTF());
       r.seller=d.readInt();r.buyer=d.readInt();r.cash=d.readInt();r.escrow=d.readInt();
       r.revenue=d.readInt();r.cargo=d.readInt();r.reserved=d.readInt();
+      if(version==2){
+        Site t=r.site;
+        t.stock=d.readInt();t.staged=d.readInt();t.returns=d.readInt();
+        t.built=d.readInt();t.mined=d.readInt();t.sold=d.readInt();t.cancelled=d.readBoolean();
+      }
+      if(d.read()!=-1)throw new IOException("unexpected shipment data");
     }
-    r.invariant();return r;
+    r.invariant();r.site.audit();return r;
+  }
+  Supply restart(Path path)throws IOException{
+    save(path);return open(path);
   }
   static class Site {
     final int cap=320, floor=120, need=330;
@@ -55,9 +87,9 @@ public class Supply {
       check(stock>=0 && stock<=cap && staged>=0 && staged<=need && returns>=0);
       check(mined==stock+staged+returns+built*need+sold);
     }
-    void receive(int n){
+    int receive(int n){
       check(n>=0);int accepted=Math.min(n,cap-stock);
-      stock+=accepted; mined+=accepted; audit();
+      mined=Math.addExact(mined,accepted); stock+=accepted; audit(); return accepted;
     }
     void stage(){
       check(!cancelled);
@@ -80,8 +112,9 @@ public class Supply {
     }
   }
   public static void main(String[] args)throws Exception{
-    Path file=Files.createTempFile("shipment",".save");
+    Path dir=Files.createTempDirectory("shipment");
     for(int scenario=0;scenario<4;scenario++){
+      Path file=dir.resolve("order"+scenario);
       var s=new Supply().restart(file);s.reserve(120,2);s=s.restart(file);
       check(s.free()==30 && s.escrow==240);
       if(scenario!=1){s.ship();s=s.restart(file);}
@@ -101,6 +134,28 @@ public class Supply {
         check(site.stock==320 && site.returns==0 && site.sold==330);
       }else{site.build();site.build();check(site.built==1 && site.stock==320);}
     }
-    System.out.println("PASS W01 W06 W07 W32");
+    Path order=dir.resolve("conflict");
+    Supply x=new Supply();x.reserve(120,2);x.ship();
+    Supply y=x.restart(order);y.finish(true,120);y.save(order);
+    x.finish(false,0);
+    try{x.save(order);throw new AssertionError("lost delivery");}
+    catch(IOException expected){check("stale shipment".equals(expected.getMessage()));}
+    Supply delivered=open(order);
+    check(delivered.phase==Phase.DELIVERED && delivered.revenue==240 && delivered.buyer==120);
+    for(int fill:List.of(319,320)){
+      Site t=new Site();t.receive(fill);
+      int sender=321-fill; sender-=t.receive(sender);
+      check(sender==1 && t.stock==320 && sender+t.stock==321);
+    }
+    Supply project=new Supply();
+    Path build=dir.resolve("site");
+    project.site.receive(320);project.site.stage();project=project.restart(build);
+    project.site.receive(200);project.site.stage();project.site.receive(130);
+    project.site.cancel();project=project.restart(build);
+    check(project.site.returns==330 && project.site.stock==320);
+    project.site.cancel();project.site.sell(80);project.site.refund();project=project.restart(build);
+    project.site.refund();
+    check(project.site.stock==320 && project.site.returns==250 && project.site.sold==80);
+    System.out.println("PASS W01 W06 W07 W32 W41 W42 W43");
   }
 }
