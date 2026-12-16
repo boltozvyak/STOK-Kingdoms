@@ -211,6 +211,7 @@ public class Mill {
         if(effect.equals("battle")) put("owner","A");
         put("resolution",effect);
         if(effect.equals("peace")){
+          put("peace.opening",num(payer));put("peace.income",0);
           put("peace.event",id);put("peace.payer",payer);
           put("peace.total",cost);put("peace.due",defer?cost:0);
           put("peace.received",defer?0:cost);
@@ -233,6 +234,9 @@ public class Mill {
     if(get(key)!=null){require(signature.equals(get(key)));return;}
     int cash=num(player),rev=num("rev");
     require(cash>=0 && (long)cash+amount<=num("peace.due") && rev<Integer.MAX_VALUE);
+    require(get("receipt."+receipt)==null);
+    int income=Math.addExact(num("peace.income"),amount);
+    put("peace.income",income);put("receipt."+receipt,amount);
     put(player,cash+amount);put(key,signature);put("rev",rev+1);
   }
   synchronized void settle(String event,String id,String player,int amount,boolean carts){
@@ -248,7 +252,38 @@ public class Mill {
     put("op."+id,signature);put("rev",rev+1);
   }
   byte[] baseline;
-  private void validatePeace() throws IOException {
+  private void reconcileIncome(boolean migrate) throws IOException {
+    String payer=get("peace.payer");
+    boolean legacy=migrate && get("peace.opening")==null && get("peace.income")==null;
+    long sum=0;
+    for(String key:s.stringPropertyNames()){
+      if(!key.startsWith("op.") || !get(key).startsWith("income/"))continue;
+      String[] entry=get(key).split("/",-1);
+      if(entry.length!=3 || !entry[1].equals(payer) || key.substring(3).isBlank())
+        throw new IOException("income payer");
+      int amount=Integer.parseInt(entry[2]);
+      if(amount<=0)throw new IOException("income amount");
+      sum+=amount;
+      if(legacy)put("receipt."+key.substring(3),amount);
+    }
+    for(String key:s.stringPropertyNames()){
+      if(key.startsWith("receipt.") && !("income/"+payer+"/"+get(key)).equals(get("op."+key.substring(8))))
+        throw new IOException("missing income operation");
+      if(key.startsWith("op.") && get(key).startsWith("income/") &&
+          !get(key).equals("income/"+payer+"/"+get("receipt."+key.substring(3))))
+        throw new IOException("missing receipt");
+    }
+    long award=get(payer+".paid")==null?0L:(long)cfg("reward")+
+        ("subject".equals(get(payer+".role"))?0:cfg("fee"));
+    long opening=(long)num(payer)+num("peace.received")-sum-award;
+    if(sum>num("peace.total") || opening<0 || opening>Integer.MAX_VALUE || num(payer)<0)
+      throw new IOException("income range");
+    if(legacy){put("peace.opening",opening);put("peace.income",sum);}
+    if(num("peace.income")!=sum || opening!=num("peace.opening"))
+      throw new IOException("income balance");
+  }
+  private void validatePeace() throws IOException {validatePeace(false);}
+  private void validatePeace(boolean migrate) throws IOException {
     if(get("loss.proof")==null && s.stringPropertyNames().stream().anyMatch(k->k.startsWith("loss.")))
       throw new IOException("missing proof");
     if(get("loss.proof")!=null){
@@ -274,6 +309,7 @@ public class Mill {
           (carts!=0 && carts!=3) || ((due>0 || carts==0) &&
           (get("p1.paid")!=null || get("p2.paid")!=null)))
         throw new IOException("invalid peace balance");
+      reconcileIncome(migrate);
       String decision=get("op."+get("peace.event"));
       if(!decision.matches("p[12]/peace/[0-9]+(/defer)?"))throw new IOException("peace decision");
       boolean deferred=decision.endsWith("/defer");
@@ -327,7 +363,7 @@ public class Mill {
       if(w.get("payer")==null)w.put("payer",expectedPayer);
       if(!expectedPayer.equals(w.get("payer")))throw new IOException("payer");
     }
-    w.validatePeace();
+    w.validatePeace(true);
     return w;
   }
   static void denied(Runnable r){
@@ -354,6 +390,25 @@ public class Mill {
       m2.acceptLoss("B","proof",13);
       denied(()->m2.act("deal","p1","peace",2));
       m2.resolve("deal","p1","peace",2,true);
+      var probe=new Mill(dir.resolve("income"),(Properties)m2.s.clone());
+      probe.creditShortfall("deal","ext","p1",4);
+      probe.settle("deal","nine","p1",9,false);probe.save();
+      var control=open(probe.path);control.creditShortfall("deal","ext","p1",4);
+      require(control.num("p1")==0 && control.num("peace.due")==4);
+      for(String key:List.of("op.ext","receipt.ext","peace.income","peace.opening")){
+        var corrupt=open(probe.path);corrupt.s.remove(key);
+        try{corrupt.save();throw new AssertionError(key);}catch(IOException expected){}
+      }
+      control.put("p1",1);
+      try{control.save();throw new AssertionError();}catch(IOException expected){}
+      var legacy=new Mill(dir.resolve("old-income"),(Properties)probe.s.clone());
+      for(String key:List.of("receipt.ext","peace.income","peace.opening"))legacy.s.remove(key);
+      legacy.writeLocked();
+      var migrated=open(legacy.path);migrated.save();
+      var restored=open(legacy.path);restored.creditShortfall("deal","ext","p1",4);
+      require(restored.num("peace.income")==4 && restored.num("p1")==0);
+      probe.s.remove("op.ext");probe.writeLocked();
+      try{open(probe.path);throw new AssertionError();}catch(IOException expected){}
       m2.settle("deal","first","p1",5,false);m2.save();
       var m3=open(assessedPath);
       require(m3.num("peace.due")==8 && m3.num("p1")==0 && m3.num("peace.received")==5);
@@ -363,6 +418,13 @@ public class Mill {
       var intact=open(assessedPath);require(intact.num("peace.due")==8);
       intact.s.remove("loss.proof");
       try{intact.save();throw new AssertionError();}catch(IOException expected){}
+      var damaged=open(assessedPath);
+      damaged.creditShortfall("deal","ext","p1",4);
+      damaged.settle("deal","second","p1",4,false);
+      damaged.s.remove("op.ext");
+      try{damaged.save();throw new AssertionError();}catch(IOException expected){}
+      denied(()->damaged.creditShortfall("deal","ext","p1",4));
+      require(damaged.num("p1")==0 && open(assessedPath).num("peace.due")==8);
       var funded=open(assessedPath);
       denied(()->funded.creditShortfall("deal","pay","p2",8));
       denied(()->funded.creditShortfall("deal","pay","p1",9));
