@@ -91,6 +91,29 @@ public final class Settlement {
       System.out.println("period="+step+" start="+start+" a="+a+" b="+b);
       check(a+b==60 && Math.abs(a-b)<=2);
     }
+    // A retry after consumption can contain both committed days and a new suffix.
+    var three=List.of(roster.getFirst(),roster.getLast(),new Source("c",99,level,false));
+    Path exact=dir.resolve("exact"),retry=dir.resolve("retry");
+    create(exact,320,2);
+    check(calendar(exact,three,0,6)==6);
+    Files.copy(exact,retry);
+    for(int day=6;day<=72;day+=6){
+      for(Path file:List.of(exact,retry)){
+        var stock=Warehouse.open(file).snapshot().available();
+        int sold=0;
+        for(String item:List.of(COMMON,RARE,DIAMOND,NETHERITE)){
+          int qty=stock.getOrDefault(item,0);
+          if(qty>0)check(Warehouse.commit(file,"sale/"+day+"/"+item,Warehouse.Action.TAKE,item,qty));
+          sold+=qty;
+        }
+        check(sold==2);
+      }
+      check(calendar(retry,three.reversed(),day-6,6)==0);
+      check(Files.mismatch(exact,retry)==-1);
+      check(calendar(exact,three,day,6)==6);
+      check(calendar(retry,three.reversed(),day-6,12)==6);
+      check(Files.mismatch(exact,retry)==-1);
+    }
   }
   static void testCalendar(Path dir)throws Exception{
     var levels=Production.load(Path.of("data/production.csv"));
