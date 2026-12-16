@@ -118,6 +118,25 @@ public class Mill {
   static String payer(String a,String b){
     return "peace".equals(b) && !"peace".equals(a)?"p2":"p1";
   }
+  // A trusted scenario supplies documented losses, never a price from a vote.
+  synchronized void assessLoss(String proof,int grain,int repair){
+    require("talk".equals(get("node")) && "publish".equals(get("disclosure")) &&
+        get("evidence")!=null && proof!=null && !proof.isBlank() &&
+        grain>=0 && repair>=0 && (long)grain+repair<=Integer.MAX_VALUE);
+    if(get("loss.proof")!=null){
+      require(proof.equals(get("loss.proof")) && grain==num("loss.grain") && repair==num("loss.repair"));
+      return;
+    }
+    require(get("p1.vote")==null && get("p2.vote")==null);
+    put("loss.proof",proof);put("loss.grain",grain);put("loss.repair",repair);
+    put("loss.evidence",get("evidence"));
+  }
+  synchronized void acceptLoss(String side,String proof,int total){
+    require("talk".equals(get("node")) && Set.of("A","B").contains(side) &&
+        proof!=null && proof.equals(get("loss.proof")) && total==lossTotal());
+    put("loss.accept."+side,true);
+  }
+  int lossTotal(){return Math.addExact(num("loss.grain"),num("loss.repair"));}
   synchronized void withdraw(String p){
     require(Set.of("p1","p2").contains(p) && "talk".equals(get("node")) && get(p+".vote")!=null);
     s.remove(p+".vote");put(p+".held",0);put("payer",payer(get("p1.vote"),get("p2.vote")));
@@ -134,6 +153,7 @@ public class Mill {
       String winner=b==null||a.equals(b)?a:"peace";
       int price=edges.stream().filter(e->e.from.equals("talk")&&e.effect.equals(winner))
         .findFirst().orElseThrow(IllegalArgumentException::new).cost;
+      if(winner.equals("peace") && get("loss.proof")!=null)price=0;
       require((long)price+(winner.equals(who.equals("p1")?a:b)?cfg("deposit"):0)<=num(who));
     }
     put(p+".vote",choice);put("payer",who);put(p+".held",cfg("deposit"));
@@ -174,8 +194,13 @@ public class Mill {
         require(payer(a,b).equals(payer));
         if("A".equals(get("p2.side"))) require(a!=null && b!=null && effect.equals(a.equals(b)?a:"peace"));
         else require(a!=null && effect.equals(a));
+        boolean assessed=effect.equals("peace") && get("loss.proof")!=null;
+        if(assessed){
+          require("true".equals(get("loss.accept.A")) && "true".equals(get("loss.accept.B")));
+          cost=lossTotal();
+        }
         for(String voter:List.of("p1","p2")){
-          int due=voter.equals(payer)?cost:0;
+          int due=voter.equals(payer) && !(assessed && defer)?cost:0;
           if(effect.equals(get(voter+".vote"))) due=Math.addExact(due,num(voter+".held"));
           require(num(voter)>=due);
         }
@@ -214,6 +239,18 @@ public class Mill {
   }
   byte[] baseline;
   private void validatePeace() throws IOException {
+    if(get("loss.proof")==null && s.stringPropertyNames().stream().anyMatch(k->k.startsWith("loss.")))
+      throw new IOException("missing proof");
+    if(get("loss.proof")!=null){
+      try{
+        if(get("loss.proof").isBlank() || !"publish".equals(get("disclosure")) ||
+            get("evidence")==null || !get("evidence").equals(get("loss.evidence")) ||
+            num("loss.grain")<0 || num("loss.repair")<0 || lossTotal()<0 ||
+            ("peace".equals(get("resolution")) && (!"true".equals(get("loss.accept.A")) ||
+            !"true".equals(get("loss.accept.B")) || num("peace.total")!=lossTotal())))
+          throw new IOException("invalid loss assessment");
+      }catch(NumberFormatException | ArithmeticException ex){throw new IOException("loss amount",ex);}
+    }
     if(get("peace.event")==null){
       if(s.stringPropertyNames().stream().anyMatch(k->k.startsWith("peace.")))
         throw new IOException("missing peace event");
@@ -227,6 +264,21 @@ public class Mill {
           (carts!=0 && carts!=3) || ((due>0 || carts==0) &&
           (get("p1.paid")!=null || get("p2.paid")!=null)))
         throw new IOException("invalid peace balance");
+      String decision=get("op."+get("peace.event"));
+      if(!decision.matches("p[12]/peace/[0-9]+(/defer)?"))throw new IOException("peace decision");
+      boolean deferred=decision.endsWith("/defer");
+      long credited=deferred?0:num("peace.total");
+      int returned=deferred?0:3;
+      for(String key:s.stringPropertyNames()){
+        if(!key.startsWith("op.") || !get(key).startsWith("settle/"))continue;
+        String[] op=get(key).split("/",-1);
+        if(op.length!=4 || !op[1].equals(get("peace.payer")))throw new IOException("settlement payer");
+        int value=Integer.parseInt(op[2]);
+        if("true".equals(op[3]) && value==0)returned+=3;
+        else if("false".equals(op[3]) && value>0)credited+=value;
+        else throw new IOException("settlement entry");
+      }
+      if(credited!=received || returned!=carts)throw new IOException("settlement ledger");
     }catch(NumberFormatException e){throw new IOException("invalid peace amount",e);}
   }
   synchronized void save() throws IOException {
@@ -276,6 +328,31 @@ public class Mill {
     boolean test=args.length>0;
     Path dir=Files.createTempDirectory("mill");
     if(test){
+      var assessedPath=dir.resolve("assessed");
+      var m1=new Mill(assessedPath,4096);m1.prepare();
+      denied(()->m1.assessLoss("proof",5,8));
+      m1.act("i","p1","inspect",0);m1.act("p","p2","publish",1);
+      denied(()->m1.assessLoss("proof",Integer.MAX_VALUE,1));
+      denied(()->m1.assessLoss("proof",-1,8));
+      m1.assessLoss("proof",5,8);m1.assessLoss("proof",5,8);
+      denied(()->m1.assessLoss("proof",4,9));
+      m1.acceptLoss("A","proof",13);
+      denied(()->m1.acceptLoss("B","proof",12));
+      m1.put("p1",15);m1.vote("p1","A","peace");m1.vote("p2","A","peace");
+      denied(()->m1.resolve("deal","p1","peace",2,true));
+      m1.save();var m2=open(assessedPath);
+      m2.acceptLoss("B","proof",13);
+      denied(()->m2.act("deal","p1","peace",2));
+      m2.resolve("deal","p1","peace",2,true);
+      m2.settle("deal","first","p1",5,false);m2.save();
+      var m3=open(assessedPath);
+      require(m3.num("peace.due")==8 && m3.num("p1")==0 && m3.num("peace.received")==5);
+      denied(()->m3.settle("deal","more","p1",1,false));
+      m3.put("peace.received",6);m3.put("peace.due",7);
+      try{m3.save();throw new AssertionError();}catch(IOException expected){}
+      var intact=open(assessedPath);require(intact.num("peace.due")==8);
+      intact.s.remove("loss.proof");
+      try{intact.save();throw new AssertionError();}catch(IOException expected){}
       var path=dir.resolve("deferred");
       var a=new Mill(path,4096);a.prepare();
       a.act("1","p1","inspect",0);a.act("2","p2","publish",1);
