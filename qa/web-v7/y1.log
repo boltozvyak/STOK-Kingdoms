@@ -1,0 +1,50 @@
+openjdk version "21.0.13.1" 2026-11-17
+OpenJDK Runtime Environment (build 21.0.13.1+2-1-deb13u1-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13.1+2-1-deb13u1-Debian, mixed mode, sharing)
+920665279581ba037bdf750d015685bb3e490f7c3afbe452d6bfd3c612250dae  /workspace/scratch/e9a26383aa5c/v7/fallback-residents/src/main/java/ru/stok/residents/Residents.java
+BEGIN compile-old
+OK compile-old
+BEGIN Legacy-old
+ORACLE,LEG01,53524d01,42,-1,create,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=HOME], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=HOME], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=HOME], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=HOME], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=HOME]]"
+ORACLE,LEG02,53524d01,42,0,advance(0),"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=HOME], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=HOME], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=HOME], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=HOME], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=HOME]]"
+ORACLE,LEG03,53524d01,42,2000,advance(2000),"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]]"
+ORACLE,LEG04,53524d01,42,2000,2000 ARRIVE(a1 miner mine_a),"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=WORK], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]]"
+ORACLE,LEG05,53524d01,42,2000,2000 UNLOAD(u1 miner) LOAD(l1 miner),"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]]"
+ORACLE,LEG06,53524d01,42,2000,2000 DEATH(d1 helper),"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL]]"
+ORACLE,LEG07,53524d01,42,13000,2000 ARRIVE(a1 miner mine_a) -> 13000,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=TRAVEL]]"
+ORACLE,LEG08,53524d01,42,24000,2000 -> 13000 ARRIVE(h1 miner house_a_01) -> 23999 -> 24000,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=HOME], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=TRAVEL]]"
+OK Legacy-old
+BEGIN Legacy-old
+ROW,old,LEG01,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=HOME], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=HOME], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=HOME], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=HOME], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=HOME]]"
+ROW,old,LEG02,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=HOME], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=HOME], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=HOME], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=HOME], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=HOME]]"
+ROW,old,LEG03,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]]"
+ROW,old,LEG04,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=WORK], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]]"
+ROW,old,LEG05,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]]"
+ROW,old,LEG06,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL]]"
+ROW,old,LEG07,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=TRAVEL]]"
+ROW,old,LEG08,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=HOME], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=TRAVEL]]"
+ROW,old,LEG-CRC,PASS,"java.lang.IllegalArgumentException: resident checksum"
+ROW,old,LEG-short,PASS,"java.lang.IllegalArgumentException: resident checksum"
+ROW,old,LEG-version,PASS,"java.lang.IllegalArgumentException: resident version"
+ROW,old,LEG-duplicate,PASS,"java.lang.IllegalArgumentException: event id"
+ROW,old,LEG-tail,PASS,"java.lang.IllegalArgumentException: trailing resident data"
+OK Legacy-old
+327e9215dcaafea3b1f2066aee6672a9ae7d4ef9ef27668f2fdf9c80b37576cf  /workspace/scratch/e9a26383aa5c/v7/residents/src/main/java/ru/stok/residents/Residents.java
+BEGIN compile-new
+OK compile-new
+BEGIN Legacy-new
+ROW,new,LEG01,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG02,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG03,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG04,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG05,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG06,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG07,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG08,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG-CRC,SKIP,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG-short,SKIP,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG-version,PASS,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG-duplicate,SKIP,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG-tail,SKIP,"java.lang.IllegalArgumentException: version"
+FAIL Legacy-new exit=1
+SUMMARY failed_suites=1 environment=0 skipped_suites=0

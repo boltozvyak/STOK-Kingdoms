@@ -1,0 +1,7 @@
+id,x,y,z,capacity
+house_a_01,0,80,0,4
+house_a_02,12,80,0,4
+mine_a,24,80,0,2
+warehouse_a,12,80,12,2
+mill_a,0,80,12,2
+hall_a,24,80,12,2
