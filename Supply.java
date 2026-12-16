@@ -125,6 +125,139 @@ public class Supply {
       int n=Math.min(limit,Math.max(0,stock-floor));stock-=n;sold+=n;audit();
     }
   }
+  // Multiple orders share a seller, buyer and receiving capacity. Balances are
+  // derived from the orders, so no second copy of a reserve can drift on disk.
+  static final class Book {
+    record Order(int qty,int price,Phase phase){}
+    record Balances(int stock,int free,int cargo,int received,int cash,int escrow,int revenue){}
+    private final Map<String,Order> orders=new TreeMap<>();
+    static final int CAPACITY=120;
+    Balances balances(){
+      long reserved=0,cargo=0,received=0,escrow=0,revenue=0;
+      for(Order o:orders.values()){
+        check(o.qty>0 && o.qty<=150 && o.price>0 && (long)o.qty*o.price<=300);
+        long cost=(long)o.qty*o.price;
+        switch(o.phase){
+          case RESERVED -> {reserved+=o.qty;escrow+=cost;}
+          case TRANSIT -> {cargo+=o.qty;escrow+=cost;}
+          case DELIVERED -> {received+=o.qty;revenue+=cost;}
+          case CANCELLED -> {}
+          default -> throw new IllegalStateException();
+        }
+      }
+      long stock=500-cargo-received, free=stock-250-100-reserved, cash=300-escrow-revenue;
+      check(free>=0 && cash>=0 && received<=CAPACITY);
+      return new Balances((int)stock,(int)free,(int)cargo,(int)received,(int)cash,(int)escrow,(int)revenue);
+    }
+    private static boolean valid(String id){return id!=null && id.matches("[A-Za-z0-9_-]{1,64}");}
+    private static Book read(Path path)throws IOException{
+      var b=new Book();
+      if(Files.notExists(path))return b;
+      byte[] bytes=Files.readAllBytes(path);
+      try(var in=new DataInputStream(new ByteArrayInputStream(bytes))){
+        if(in.readInt()!=0x424f4f31)throw new IOException("order book version");
+        int count=in.readInt();
+        if(count<0 || count>bytes.length/12)throw new IOException("order count");
+        for(int i=0;i<count;i++){
+          String id=in.readUTF();
+          Order o=new Order(in.readInt(),in.readInt(),Phase.valueOf(in.readUTF()));
+          if(!valid(id) || b.orders.put(id,o)!=null)throw new IOException("order ID");
+        }
+        if(in.readInt()!=checksum(bytes,bytes.length-4) || in.read()!=-1)throw new IOException("order checksum");
+        b.balances();return b;
+      }catch(IllegalArgumentException|IllegalStateException e){throw new IOException("invalid order book",e);}
+    }
+    private void write(Path path)throws IOException{
+      var bytes=new ByteArrayOutputStream();
+      try(var out=new DataOutputStream(bytes)){
+        out.writeInt(0x424f4f31);out.writeInt(orders.size());
+        for(var entry:orders.entrySet()){
+          out.writeUTF(entry.getKey());Order o=entry.getValue();
+          out.writeInt(o.qty);out.writeInt(o.price);out.writeUTF(o.phase.name());
+        }
+        out.writeInt(checksum(bytes.toByteArray(),bytes.size()));
+      }
+      Path tmp=Files.createTempFile(path.getParent(),"book",".tmp");
+      try{
+        Files.write(tmp,bytes.toByteArray());
+        Files.move(tmp,path,ATOMIC_MOVE,REPLACE_EXISTING);
+      }finally{Files.deleteIfExists(tmp);}
+    }
+    static Balances inspect(Path file)throws IOException{return read(file).balances();}
+    static Order reserve(Path file,String id,int qty,int price)throws IOException{
+      return apply(file,id,Phase.RESERVED,qty,price);
+    }
+    static Order ship(Path file,String id)throws IOException{return apply(file,id,Phase.TRANSIT,0,0);}
+    static Order finish(Path file,String id,boolean present)throws IOException{
+      return apply(file,id,present?Phase.DELIVERED:Phase.CANCELLED,0,0);
+    }
+    private static synchronized Order apply(Path file,String id,Phase action,int qty,int price)throws IOException{
+      check(valid(id));
+      Path path=file.toAbsolutePath().normalize();
+      try(var channel=java.nio.channels.FileChannel.open(Path.of(path+".lock"),
+          StandardOpenOption.CREATE,StandardOpenOption.WRITE);var lock=channel.lock()){
+        Book b=read(path);
+        Order old=b.orders.get(id), next;
+        if(action==Phase.RESERVED){
+          if(old!=null){check(old.qty==qty && old.price==price);return old;}
+          next=new Order(qty,price,Phase.RESERVED);
+        }else{
+          check(old!=null);
+          if(old.phase==Phase.DELIVERED || old.phase==Phase.CANCELLED || old.phase==action)return old;
+          if(action==Phase.DELIVERED){
+            check(old.phase==Phase.TRANSIT);
+            if(old.qty>CAPACITY-b.balances().received)action=Phase.CANCELLED;
+          }
+          next=new Order(old.qty,old.price,action);
+        }
+        b.orders.put(id,next);b.balances();b.write(path);return next;
+      }
+    }
+  }
+  static void testBook(Path dir)throws Exception{
+    Path file=dir.resolve("orders");
+    Book.reserve(file,"a",80,2);Book.reserve(file,"b",70,2);
+    check(Book.inspect(file).equals(new Book.Balances(500,0,0,0,0,300,0)));
+    byte[] base=Files.readAllBytes(file);
+    for(int[] pair:new int[][]{{1,1},{0,1},{-1,1},{1,Integer.MAX_VALUE}}){
+      try{Book.reserve(file,"c",pair[0],pair[1]);throw new AssertionError();}
+      catch(IllegalStateException expected){}
+    }
+    try{Book.reserve(file,"a",79,2);throw new AssertionError();}catch(IllegalStateException expected){}
+    check(Arrays.equals(base,Files.readAllBytes(file)));
+    Book.ship(file,"a");Book.ship(file,"b");
+    check(Book.inspect(file).equals(new Book.Balances(350,0,150,0,0,300,0)));
+    try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)){
+      var a=pool.submit(()->Book.finish(file,"a",true));
+      var b=pool.submit(()->Book.finish(file,"b",true));
+      boolean first=a.get().phase()==Phase.DELIVERED;
+      check(first!=(b.get().phase()==Phase.DELIVERED));
+      int n=first?80:70;
+      Book.finish(file,"a",false);Book.finish(file,"b",true);
+      Book.reserve(file,"a",80,2);Book.ship(file,"b");
+      check(Book.inspect(file).equals(new Book.Balances(500-n,150-n,0,n,300-2*n,0,2*n)));
+      for(int i=0;i<20;i++){
+        Path race=dir.resolve("race"+i);
+        var results=new ArrayList<java.util.concurrent.Future<Boolean>>();
+        for(String id:List.of("x","y"))results.add(pool.submit(()->{
+          try{Book.reserve(race,id,120,2);return true;}catch(IllegalStateException e){return false;}
+        }));
+        boolean x=results.getFirst().get();check(x!=results.getLast().get());
+        check(Book.inspect(race).free()==30);
+        Book.finish(race,x?"x":"y",false);
+        check(Book.inspect(race).equals(new Book.Balances(500,150,0,0,300,0,0)));
+      }
+    }
+    Path funds=dir.resolve("funds");
+    Book.reserve(funds,"a",50,6);
+    try{Book.reserve(funds,"b",1,1);throw new AssertionError();}catch(IllegalStateException expected){}
+    Book.ship(funds,"a");Book.finish(funds,"a",false);
+    check(Book.inspect(funds).cash()==300 && Book.inspect(funds).free()==150);
+    byte[] bad=Files.readAllBytes(file);bad[bad.length-1]^=1;
+    Files.write(file,bad);
+    try{Book.reserve(file,"extra",1,1);throw new AssertionError();}catch(IOException expected){}
+    check(Arrays.equals(bad,Files.readAllBytes(file)));
+  }
   public static void main(String[] args)throws Exception{
     Path dir=Files.createTempDirectory("shipment");
     var original=new Supply();
@@ -187,6 +320,7 @@ public class Supply {
     project.site.cancel();project.site.sell(80);project.site.refund();project=project.restart(build);
     project.site.refund();
     check(project.site.stock==320 && project.site.returns==250 && project.site.sold==80);
-    System.out.println("PASS W01 W06 W07 W32 W41 W42 W43 W44");
+    testBook(dir);
+    System.out.println("PASS W01 W06 W07 W32 W41 W42 W43 W44 Book");
   }
 }
