@@ -152,7 +152,10 @@ public class Supply {
     private static boolean valid(String id){return id!=null && id.matches("[A-Za-z0-9_-]{1,64}");}
     private static Book read(Path path)throws IOException{
       var b=new Book();
-      if(Files.notExists(path))return b;
+      if(Files.notExists(path)){
+        if(!Files.notExists(workspace(path).resolve("committed")))throw new IOException("missing committed book");
+        return b;
+      }
       byte[] bytes=Files.readAllBytes(path);
       try(var in=new DataInputStream(new ByteArrayInputStream(bytes))){
         if(in.readInt()!=0x424f4f31)throw new IOException("order book version");
@@ -167,7 +170,30 @@ public class Supply {
         b.balances();return b;
       }catch(IllegalArgumentException|IllegalStateException e){throw new IOException("invalid order book",e);}
     }
-    private void write(Path path)throws IOException{
+    private static Path workspace(Path path){return Path.of(path+".book-work");}
+    // Only the book holding its lock may dispose of an abandoned staging file.
+    private static Path prepare(Path path)throws IOException{
+      Path dir=workspace(path);
+      if(Files.notExists(dir))Files.createDirectory(dir);
+      if(!Files.isDirectory(dir,LinkOption.NOFOLLOW_LINKS))throw new IOException("invalid book directory");
+      Path owner=dir.resolve("format");
+      if(Files.notExists(owner)){
+        try(var files=Files.list(dir)){
+          if(files.findAny().isPresent())throw new IOException("unrecognized book directory");
+        }
+        Files.writeString(owner,"STOK-BOOK-1",StandardOpenOption.CREATE_NEW);
+      }
+      if(!Files.isRegularFile(owner,LinkOption.NOFOLLOW_LINKS) || !"STOK-BOOK-1".equals(Files.readString(owner)))
+        throw new IOException("unknown book workspace");
+      Path pending=dir.resolve("pending.tmp");
+      if(Files.isRegularFile(pending,LinkOption.NOFOLLOW_LINKS))Files.delete(pending);
+      return pending;
+    }
+    private static void markCommitted(Path path)throws IOException{
+      Path marker=workspace(path).resolve("committed");
+      if(Files.notExists(marker))Files.createFile(marker);
+    }
+    private void write(Path path,Path tmp)throws IOException{
       var bytes=new ByteArrayOutputStream();
       try(var out=new DataOutputStream(bytes)){
         out.writeInt(0x424f4f31);out.writeInt(orders.size());
@@ -177,9 +203,13 @@ public class Supply {
         }
         out.writeInt(checksum(bytes.toByteArray(),bytes.size()));
       }
-      Path tmp=Files.createTempFile(path.getParent(),"book",".tmp");
+      Files.createFile(tmp);
       try{
-        Files.write(tmp,bytes.toByteArray());
+        try(var out=java.nio.channels.FileChannel.open(tmp,StandardOpenOption.WRITE)){
+          var data=java.nio.ByteBuffer.wrap(bytes.toByteArray());
+          while(data.hasRemaining())out.write(data);
+          out.force(true);
+        }
         Files.move(tmp,path,ATOMIC_MOVE,REPLACE_EXISTING);
       }finally{Files.deleteIfExists(tmp);}
     }
@@ -197,6 +227,8 @@ public class Supply {
       try(var channel=java.nio.channels.FileChannel.open(Path.of(path+".lock"),
           StandardOpenOption.CREATE,StandardOpenOption.WRITE);var lock=channel.lock()){
         Book b=read(path);
+        Path tmp=prepare(path);
+        if(Files.exists(path))markCommitted(path);
         Order old=b.orders.get(id), next;
         if(action==Phase.RESERVED){
           if(old!=null){check(old.qty==qty && old.price==price);return old;}
@@ -210,11 +242,30 @@ public class Supply {
           }
           next=new Order(old.qty,old.price,action);
         }
-        b.orders.put(id,next);b.balances();b.write(path);return next;
+        b.orders.put(id,next);b.balances();b.write(path,tmp);markCommitted(path);return next;
       }
     }
   }
   static void testBook(Path dir)throws Exception{
+    Path transit=dir.resolve("transit"),completed=dir.resolve("completed");
+    for(Path p:List.of(transit,completed)){
+      Book.reserve(p,"trip",120,2);Book.ship(p,"trip");
+    }
+    Book.finish(completed,"trip",true);
+    Path pending=Book.workspace(transit).resolve("pending.tmp");
+    Path other=Book.workspace(completed).resolve("pending.tmp");
+    Files.copy(completed,pending);Files.writeString(other,"partial");
+    Path unrelated=Files.writeString(pending.resolveSibling("other.tmp"),"keep");
+    byte[] original=Files.readAllBytes(transit);
+    check(Book.inspect(transit).cargo()==120 && Files.exists(pending));
+    check(Book.ship(transit,"trip").phase()==Phase.TRANSIT);
+    check(Arrays.equals(original,Files.readAllBytes(transit)) && Files.notExists(pending));
+    check(Files.readString(other).equals("partial") && Files.readString(unrelated).equals("keep"));
+    check(Book.finish(completed,"trip",false).phase()==Phase.DELIVERED && Files.notExists(other));
+    Files.move(transit,dir.resolve("transit.backup"));
+    try{Book.inspect(transit);throw new AssertionError();}catch(IOException expected){}
+    try{Book.reserve(transit,"trip",120,2);throw new AssertionError();}catch(IOException expected){}
+    check(Files.notExists(transit));
     Path file=dir.resolve("orders");
     Book.reserve(file,"a",80,2);Book.reserve(file,"b",70,2);
     check(Book.inspect(file).equals(new Book.Balances(500,0,0,0,0,300,0)));
