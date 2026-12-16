@@ -24,7 +24,7 @@ public final class Settlement {
       outputs.add(new Warehouse.Output(signature,Map.of(STONE,b.stone(),COMMON,b.common(),
           RARE,b.rare(),DIAMOND,b.diamond(),NETHERITE,b.netherite()),order));
     }
-    return Warehouse.retryConflict(()->Warehouse.receiveShifts(store,source,seed,first,outputs));
+    return Warehouse.submit(store,()->Warehouse.receiveShifts(store,source,seed,first,outputs));
   }
   record Source(String id,long seed,Production.Level level,boolean building){}
   // Each day is the unit of allocation, regardless of the size of the catch-up call.
@@ -37,7 +37,7 @@ public final class Settlement {
         throw new IllegalArgumentException("invalid or duplicate mine");
     }
     var roster=List.copyOf(sorted.values());
-    return Warehouse.retryConflict(()->Warehouse.receiveCalendar(store,List.copyOf(sorted.keySet()),first,days,(day,index)->{
+    return Warehouse.submit(store,()->Warehouse.receiveCalendar(store,List.copyOf(sorted.keySet()),first,days,(day,index)->{
       Source s=roster.get(index);
       var draws=new ArrayList<Production.Material>();
       var b=new Production.Mine(s.seed,day).work(s.level,day,s.level.blocks(),s.building,draws);

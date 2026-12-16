@@ -8,6 +8,26 @@ public final class Warehouse {
     Stale(){super("stale warehouse");}
   }
   interface Attempt<T>{T run()throws IOException;}
+  private static final class Queue {
+    final java.util.concurrent.locks.ReentrantLock lock=new java.util.concurrent.locks.ReentrantLock(true);
+    int users;
+  }
+  private static final Map<Path,Queue> queues=new HashMap<>();
+  // Count waiters as well as owners so the queue cannot disappear during handoff.
+  static <T> T submit(Path path,Attempt<T> request)throws IOException{
+    Path key=path.toAbsolutePath().normalize();
+    Queue queue;
+    synchronized(queues){
+      queue=queues.computeIfAbsent(key,k->new Queue());
+      queue.users++;
+    }
+    queue.lock.lock();
+    try{return retryConflict(request);}
+    finally{
+      queue.lock.unlock();
+      synchronized(queues){if(--queue.users==0)queues.remove(key);}
+    }
+  }
   // Only replay immutable requests that reopen the warehouse on every attempt.
   static <T> T retryConflict(Attempt<T> request)throws IOException{
     for(int attempt=1;;attempt++){
@@ -321,7 +341,7 @@ public final class Warehouse {
   }
   // Acknowledge a transfer only after its journal entry has committed.
   static boolean commit(Path path,String id,Action action,String item,int quantity)throws IOException{
-    return retryConflict(()->{
+    return submit(path,()->{
       Warehouse copy=open(path);
       if(!copy.apply(id,action,item,quantity))return false;
       copy.save(path);
@@ -399,6 +419,24 @@ public final class Warehouse {
     check(commit(file,"last",Action.RETURN,unknown,5));
     check(!commit(file,"last",Action.RETURN,unknown,5));
     check(open(file).snapshot().quarantine.isEmpty());
+    try(var pool=java.util.concurrent.Executors.newFixedThreadPool(8)){
+      var start=new java.util.concurrent.CyclicBarrier(8);
+      for(int round=0;round<2;round++){
+        var results=new ArrayList<java.util.concurrent.Future<Boolean>>();
+        for(int i=0;i<8;i++){
+          String id="burst"+i;
+          Path target=i%2==0?file:file.getParent().resolve(".").resolve(file.getFileName());
+          results.add(pool.submit(()->{
+            start.await();
+            return commit(target,id,Action.TAKE,STONE,1);
+          }));
+        }
+        for(var result:results)check(result.get()==(round==0));
+        check(open(file).snapshot().available.get(STONE)==292 && queues.isEmpty());
+      }
+    }
+    try{commit(file,"burst0",Action.TAKE,STONE,2);throw new AssertionError();}
+    catch(IllegalArgumentException expected){check(queues.isEmpty());}
     Path bad=file.resolveSibling("bad");
     committed[10]^=1;Files.write(bad,committed);
     try{open(bad);throw new AssertionError();}catch(IOException expected){}
