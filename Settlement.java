@@ -8,10 +8,21 @@ public final class Settlement {
       DIAMOND="minecraft:diamond",NETHERITE="minecraft:ancient_debris";
   static boolean mine(Path store,String source,long seed,Production.Level level,long shift,boolean building)
       throws IOException{
-    var result=new Production.Mine(seed,shift).work(level,shift,level.blocks(),building);
+    return catchUp(store,source,seed,level,shift,1,building)==1;
+  }
+  static int catchUp(Path store,String source,long seed,Production.Level level,long first,int count,boolean building)
+      throws IOException{
+    if(count<1 || count>1008 || first<0 || first>Long.MAX_VALUE-count)
+      throw new IllegalArgumentException("shift interval");
+    var mine=new Production.Mine(seed,first);
+    var outputs=new ArrayList<Warehouse.Output>(count);
     String signature=level+"|"+building;
-    return Warehouse.receiveShift(store,source,seed,shift,signature,Map.of(STONE,result.stone(),
-        COMMON,result.common(),RARE,result.rare(),DIAMOND,result.diamond(),NETHERITE,result.netherite()));
+    for(int i=0;i<count;i++){
+      var b=mine.work(level,first+i,level.blocks(),building);
+      outputs.add(new Warehouse.Output(signature,Map.of(STONE,b.stone(),COMMON,b.common(),
+          RARE,b.rare(),DIAMOND,b.diamond(),NETHERITE,b.netherite())));
+    }
+    return Warehouse.receiveShifts(store,source,seed,first,outputs);
   }
   static void check(boolean condition){if(!condition)throw new AssertionError();}
   static void create(Path store,int stone,int ore)throws IOException{
@@ -60,6 +71,32 @@ public final class Settlement {
       check(x.get()!=y.get());
       check(!mine(full,"mine_a",77,level,12,false));
     }
+    Path whole=dir.resolve("whole"),split=dir.resolve("split");
+    create(whole,0,Integer.MAX_VALUE);create(split,0,Integer.MAX_VALUE);
+    check(catchUp(whole,"mine",77,level,0,1008,false)==1008);
+    check(catchUp(split,"mine",77,level,0,503,false)==503);
+    check(catchUp(split,"mine",77,level,500,508,false)==505);
+    check(Files.mismatch(whole,split)==-1);
+    check(catchUp(split,"mine",77,level,0,1008,false)==0);
+    check(Files.mismatch(whole,split)==-1);
+    var totals=Warehouse.open(whole).snapshot().available();
+    var reference=new Production.Mine(77,0);
+    int stoneSum=0,common=0,rare=0,diamond=0,netherite=0;
+    for(int i=0;i<1008;i++){
+      var batch=reference.work(level,i,320-stoneSum,false);
+      stoneSum+=batch.stone();common+=batch.common();rare+=batch.rare();
+      diamond+=batch.diamond();netherite+=batch.netherite();
+    }
+    check(totals.getOrDefault(STONE,0)==stoneSum && totals.getOrDefault(COMMON,0)==common &&
+        totals.getOrDefault(RARE,0)==rare && totals.getOrDefault(DIAMOND,0)==diamond &&
+        totals.getOrDefault(NETHERITE,0)==netherite);
+    for(int n:new int[]{0,1009}){
+      try{catchUp(split,"mine",77,level,1008,n,false);throw new AssertionError();}
+      catch(IllegalArgumentException expected){}
+    }
+    try{catchUp(split,"mine",77,level,1007,2,true);throw new AssertionError();}
+    catch(IllegalArgumentException expected){}
+    check(Files.mismatch(whole,split)==-1);
     System.out.println("PASS settlement shifts, quotas, replay and construction pause");
   }
 }

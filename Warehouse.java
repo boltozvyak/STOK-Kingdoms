@@ -100,24 +100,38 @@ public final class Warehouse {
     return true;
   }
   // Use a private copy of the warehouse so a failed shift cannot expose partial stock.
+  record Output(String signature,Map<String,Integer> goods){
+    Output{goods=Map.copyOf(goods);}
+  }
   static boolean receiveShift(Path file,String mine,long seed,long shift,String signature,Map<String,Integer> goods)throws IOException{
+    return receiveShifts(file,mine,seed,shift,List.of(new Output(signature,goods)))==1;
+  }
+  static int receiveShifts(Path file,String mine,long seed,long first,List<Output> shifts)throws IOException{
+    shifts=List.copyOf(shifts);
+    require(!shifts.isEmpty() && shifts.size()<=1008 && first>=0 && first<=Long.MAX_VALUE-shifts.size());
+    Warehouse copy=open(file);
+    int added=0;
+    for(Output output:shifts){
+      if(copy.acceptShift(mine,seed,first++,output.signature,output.goods))added++;
+    }
+    if(added>0)copy.save(file);
+    return added;
+  }
+  private boolean acceptShift(String mine,long seed,long shift,String signature,Map<String,Integer> goods){
     require(mine!=null && mine.matches("[a-z0-9_]{1,48}") && shift>=0 && shift<Long.MAX_VALUE);
     require(signature!=null && !signature.isBlank());
-    goods=Map.copyOf(goods);
     signature=seed+"|"+signature+"|"+new TreeMap<>(goods);
-    Warehouse w=open(file);
     String prefix="@mine/"+mine+"/",id=prefix+shift;
     if(shift>0){
-      Transfer previous=w.journal.get(prefix+(shift-1));
+      Transfer previous=journal.get(prefix+(shift-1));
       require(previous!=null && previous.action==Action.SHIFT && previous.item.startsWith(seed+"|"));
     }
-    if(!w.recordTransfer(id,Action.SHIFT,signature,1))return false;
+    if(!recordTransfer(id,Action.SHIFT,signature,1))return false;
     for(var e:new TreeMap<>(goods).entrySet()){
-      require(w.rules.containsKey(e.getKey()) && e.getValue()>=0);
-      int accepted=Math.min(e.getValue(),w.room(e.getKey()));
-      if(accepted>0)require(w.recordTransfer(id+"/"+e.getKey(),Action.RECEIVE,e.getKey(),accepted));
+      require(rules.containsKey(e.getKey()) && e.getValue()>=0);
+      int accepted=Math.min(e.getValue(),room(e.getKey()));
+      if(accepted>0)require(recordTransfer(id+"/"+e.getKey(),Action.RECEIVE,e.getKey(),accepted));
     }
-    w.save(file);
     return true;
   }
   // The file stores the initial inventory and ordered journal once. Replaying
