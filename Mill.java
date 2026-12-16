@@ -80,7 +80,7 @@ public class Mill {
     for(String k: rules.stringPropertyNames()) put("cfg."+k,rules.getProperty(k));
     var r=new Random(seed);
     put("truth",r.nextInt(2)); put("modifier",r.nextInt(21)-10);
-    put("node","start"); put("version",2); put("rev",0); put("log","");
+    put("node","start"); put("version",3); put("rev",0); put("log","");
     put("payer","p1"); put("historic","B"); put("owner","B");
     int x=0;
     for(String c:rules.getProperty("countries").split(",")){
@@ -284,6 +284,15 @@ public class Mill {
   }
   private void validatePeace() throws IOException {validatePeace(false);}
   private void validatePeace(boolean migrate) throws IOException {
+    boolean old="2".equals(get("version"));
+    if(!"3".equals(get("version")) && !(old && migrate))throw new IOException("version");
+    boolean opening=get("peace.opening")!=null, income=get("peace.income")!=null;
+    boolean receipts=s.stringPropertyNames().stream().anyMatch(k->k.startsWith("receipt."));
+    boolean legacy=old && !opening && !income && !receipts;
+    if(get("peace.event")!=null){
+      if(!legacy && !(opening && income))throw new IOException("mixed income format");
+    }else if(receipts || s.stringPropertyNames().stream().anyMatch(k->
+        k.startsWith("op.") && get(k).startsWith("income/")))throw new IOException("orphan income");
     if(get("loss.proof")==null && s.stringPropertyNames().stream().anyMatch(k->k.startsWith("loss.")))
       throw new IOException("missing proof");
     if(get("loss.proof")!=null){
@@ -309,7 +318,7 @@ public class Mill {
           (carts!=0 && carts!=3) || ((due>0 || carts==0) &&
           (get("p1.paid")!=null || get("p2.paid")!=null)))
         throw new IOException("invalid peace balance");
-      reconcileIncome(migrate);
+      reconcileIncome(legacy);
       String decision=get("op."+get("peace.event"));
       if(!decision.matches("p[12]/peace/[0-9]+(/defer)?"))throw new IOException("peace decision");
       boolean deferred=decision.endsWith("/defer");
@@ -356,7 +365,7 @@ public class Mill {
       var crc=new CRC32(); crc.update(bytes);
       if(expected!=crc.getValue()) throw new IOException("CRC");
       w.s.load(new ByteArrayInputStream(bytes));
-      if(!"2".equals(w.get("version"))) throw new IOException("version");
+      if(!"2".equals(w.get("version")) && !"3".equals(w.get("version"))) throw new IOException("version");
       if(w.get("scenario")==null)throw new IOException("legacy snapshot requires migration");
       w.edges=parse(script,w.get("scenario"));
       String expectedPayer=payer(w.get("p1.vote"),w.get("p2.vote"));
@@ -364,6 +373,7 @@ public class Mill {
       if(!expectedPayer.equals(w.get("payer")))throw new IOException("payer");
     }
     w.validatePeace(true);
+    w.put("version",3);
     return w;
   }
   static void denied(Runnable r){
@@ -403,10 +413,27 @@ public class Mill {
       try{control.save();throw new AssertionError();}catch(IOException expected){}
       var legacy=new Mill(dir.resolve("old-income"),(Properties)probe.s.clone());
       for(String key:List.of("receipt.ext","peace.income","peace.opening"))legacy.s.remove(key);
+      legacy.put("version",2);
       legacy.writeLocked();
       var migrated=open(legacy.path);migrated.save();
       var restored=open(legacy.path);restored.creditShortfall("deal","ext","p1",4);
       require(restored.num("peace.income")==4 && restored.num("p1")==0);
+      require(restored.num("version")==3 && restored.num("peace.opening")==5);
+      var previous=new Mill(dir.resolve("complete-v2"),(Properties)probe.s.clone());
+      previous.put("version",2);previous.writeLocked();
+      require(open(previous.path).num("peace.opening")==5);
+      for(int version:List.of(2,3)){
+        var mixed=new Mill(dir.resolve("mixed"+version),(Properties)probe.s.clone());
+        mixed.put("version",version);mixed.s.remove("peace.opening");mixed.s.remove("peace.income");
+        mixed.put("p1",1);mixed.writeLocked();
+        byte[] original=Files.readAllBytes(mixed.path);
+        try{open(mixed.path);throw new AssertionError();}catch(IOException expected){}
+        require(Arrays.equals(original,Files.readAllBytes(mixed.path)));
+        if(version==3){
+          mixed.s.remove("receipt.ext");mixed.writeLocked();
+          try{open(mixed.path);throw new AssertionError();}catch(IOException expected){}
+        }
+      }
       probe.s.remove("op.ext");probe.writeLocked();
       try{open(probe.path);throw new AssertionError();}catch(IOException expected){}
       m2.settle("deal","first","p1",5,false);m2.save();
