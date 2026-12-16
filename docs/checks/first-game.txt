@@ -1,0 +1,28 @@
+gradlew.bat clean build --warning-mode all
+DemoSessionTest > queuedIntentSurvivesPauseAndStop() PASSED
+DemoSessionTest > anUnworkedDayDoesNotCreditAtNextLogin() PASSED
+LayoutTest > noTeleportThroughWall() PASSED
+LayoutTest > allEntrancesAndTargetsAccessible() PASSED
+ResidentsContractTest > scheduleAndRestore() PASSED
+ResidentsContractTest > rejectBrokenData() PASSED
+ResidentsContractTest > unloadedIsAliveButCannotWork() PASSED
+VillageRecoveryTest > travelUnloadPauseAndDeathNeverEarn() PASSED
+VillageRecoveryTest > buildingPlanPersistsBeforeAnySpawning() PASSED
+VillageRecoveryTest > corruptOrMissingSnapshotsFailClosed() PASSED
+VillageRecoveryTest > pendingSurvivesBothCrashWindows(boolean) > [1] false PASSED
+VillageRecoveryTest > pendingSurvivesBothCrashWindows(boolean) > [2] true PASSED
+CoreRegressionTest > warehouse() PASSED
+CoreRegressionTest > relocation() PASSED
+CoreRegressionTest > supply() PASSED
+CoreRegressionTest > duplicateShift() PASSED
+CoreRegressionTest > mill() PASSED
+CoreRegressionTest > settlement() PASSED
+CoreRegressionTest > production() PASSED
+MineLedgerTest > completedShiftAtCapacityHasOneReceiptAndNoOutput() PASSED
+MineLedgerTest > matchesProductionAndReplaysWithoutAnotherReceive() PASSED
+BUILD SUCCESSFUL in 20s
+SHA-256
+4FFC17F8730C600F4D91BE1B03FC4CF84E6DACE1136E4C00604C0D5E53FD4536
+Dedicated server
+STOK Kingdoms — Живые королевства 0.1.0 (stokkingdoms)
+[16:15:37] [main/INFO] [minecraft/Main]: You need to agree to the EULA in order to run the server. Go to eula.txt for more info.
