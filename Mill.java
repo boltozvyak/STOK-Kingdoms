@@ -11,9 +11,18 @@ public class Mill {
   static Properties messages(Path source)throws IOException{
     Properties text=new Properties();
     try(var reader=Files.newBufferedReader(source)){text.load(reader);}
-    for(String key:List.of("opening","terms","evidence","forged","legal","choice","receipt")){
+    var arity=Map.of("opening",3,"terms",2,"evidence",2,"forged",0,"legal",0,"choice",3,"receipt",4);
+    for(String key:arity.keySet()){
       if(text.getProperty(key,"").isBlank())throw new IOException(source+" missing "+key);
-      try{new java.text.MessageFormat(text.getProperty(key),Locale.ROOT);}
+      try{
+        var format=new java.text.MessageFormat(text.getProperty(key),Locale.ROOT);
+        int count=arity.get(key);
+        if(format.getFormatsByArgumentIndex().length!=count)throw new IOException("argument count "+key);
+        String[] markers=new String[count];
+        for(int i=0;i<count;i++)markers[i]="__arg_"+i+"__";
+        String sample=format.format(markers);
+        for(String marker:markers)if(!sample.contains(marker))throw new IOException("missing argument "+key);
+      }
       catch(IllegalArgumentException ex){throw new IOException(source+" invalid "+key,ex);}
     }
     return text;
@@ -273,12 +282,23 @@ public class Mill {
         .findFirst().orElseThrow(IllegalArgumentException::new);
     return "reward."+terminal.reward+"."+player;
   }
+  static int revision(String raw)throws IOException{
+    try{
+      int value=Integer.parseInt(raw);
+      if(value<0 || !Integer.toString(value).equals(raw))throw new IOException("noncanonical revision");
+      return value;
+    }catch(NumberFormatException e){throw new IOException("invalid revision",e);}
+  }
   void validateClaims(boolean migrate)throws IOException{
+    int current=revision(get("rev"));
+    Set<Integer> claims=new HashSet<>();
     for(String p:List.of("p1","p2")){
       String payment=null;
       for(String key:s.stringPropertyNames()){
         if(!key.startsWith("op.") || !get(key).startsWith(p+"/claim/"))continue;
         if(payment!=null || key.substring(3).isBlank())throw new IOException("duplicate claim");
+        int command=revision(get(key).substring((p+"/claim/").length()));
+        if(command>=current || !claims.add(command))throw new IOException("claim revision");
         payment=key.substring(3);
       }
       String receipt=get("reward.mill."+p);
@@ -289,6 +309,8 @@ public class Mill {
           || (payment!=null && (!"end".equals(get("node")) || !"true".equals(get(p+".paid")))))
         throw new IOException("claim mismatch");
     }
+    // In mill v1 no further actions are legal after claims except the other claim.
+    for(int rev:claims)if(rev<current-claims.size())throw new IOException("claim sequence");
   }
   byte[] baseline;
   private void reconcileIncome(boolean migrate) throws IOException {
@@ -516,12 +538,28 @@ public class Mill {
       require(paid.num("rev")==9 && paid.num("peace.received")==13 && paid.num("peace.due")==0
           && paid.num("p1")==25 && paid.num("p2")==120);
       require("c1".equals(paid.get("reward.mill.p1")));
+      byte[] cleanClaims=Files.readAllBytes(assessedPath);
+      for(String bad:List.of("not-a-revision","","-1","+8","08"," 8","8/extra","2147483648","9","10","7","0")){
+        var broken=open(assessedPath);broken.put("op.c2","p2/claim/"+bad);
+        try{broken.save();throw new AssertionError(bad);}catch(IOException expected){}
+        require(Arrays.equals(cleanClaims,Files.readAllBytes(assessedPath)));
+        var raw=new Mill(dir.resolve("broken-claim"),(Properties)broken.s.clone());
+        raw.writeLocked();
+        try{open(raw.path);throw new AssertionError(bad);}catch(IOException expected){}
+      }
+      var retry=open(assessedPath);retry.act("c2","p2","claim",8);
+      require(retry.num("rev")==9 && retry.num("p2")==120);
       paid.s.remove("p1.paid");
       denied(()->paid.act("duplicate","p1","claim",9));
       try{paid.save();throw new AssertionError();}catch(IOException expected){}
       var badText=dir.resolve("missing.properties");
       Files.writeString(badText,"opening=x");
       try{messages(badText);throw new AssertionError();}catch(IOException expected){}
+      for(String template:List.of("{0} {1} {3}","{0} {1} {2} {4}","{0} {1} {2} {3,number}")){
+        Properties bad=new Properties();bad.putAll(text);bad.setProperty("receipt",template);
+        try(var writer=Files.newBufferedWriter(badText)){bad.store(writer,null);}
+        try{messages(badText);throw new AssertionError(template);}catch(IOException expected){}
+      }
       var maxPath=dir.resolve("max-loss");
       var maxLoss=new Mill(maxPath,4096);maxLoss.prepare();
       maxLoss.act("i","p1","inspect",0);maxLoss.act("p","p2","publish",1);
