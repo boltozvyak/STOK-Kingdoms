@@ -51,7 +51,7 @@ public class Mill {
     var r=new Random(seed);
     put("truth",r.nextInt(2)); put("modifier",r.nextInt(21)-10);
     put("node","start"); put("version",2); put("rev",0); put("log","");
-    put("historic","B"); put("owner","B");
+    put("payer","p1"); put("historic","B"); put("owner","B");
     int x=0;
     for(String c:rules.getProperty("countries").split(",")){
       put(c+".x",x); x+=1200;
@@ -90,7 +90,9 @@ public class Mill {
       num(p+".respect")>=cfg("respect") && num(p+".work")>=cfg("work") &&
       get(p+".vote")==null && num(p)>=cfg("deposit") && cfg("deposit")>=0 &&
       edges.stream().anyMatch(e->e.from.equals("talk")&&e.effect.equals(choice)));
-    put(p+".vote",choice); put(p+".held",cfg("deposit"));
+    put(p+".vote",choice);
+    if("A".equals(get("p2.side")) && get("p1.vote")!=null && get("p2.vote")!=null)
+      put("payer","peace".equals(get("p2.vote")) && !"peace".equals(get("p1.vote"))?"p2":"p1"); put(p+".held",cfg("deposit"));
   }
   synchronized void act(String id,String p,String effect,int rev){
     require(Set.of("p1","p2").contains(p) && get(p+".side")!=null && !id.isBlank());
@@ -116,6 +118,7 @@ public class Mill {
       var e=edges.stream().filter(t->t.from.equals(get("node")) && t.effect.equals(effect))
         .findFirst().orElseThrow(IllegalArgumentException::new);
       require(e.condition.equals("always") || get("evidence")!=null);
+      String payer=e.to.equals("end")?get("payer"):p;
       int cost=e.cost;
       if(e.to.equals("end")){
         require("A".equals(get(p+".side")));
@@ -123,7 +126,7 @@ public class Mill {
         if("A".equals(get("p2.side"))) require(a!=null && b!=null && effect.equals(a.equals(b)?a:"peace"));
         else require(a!=null && effect.equals(a));
         for(String voter:List.of("p1","p2")){
-          int due=voter.equals(p)?cost:0;
+          int due=voter.equals(payer)?cost:0;
           if(effect.equals(get(voter+".vote"))) due=Math.addExact(due,num(voter+".held"));
           require(num(voter)>=due);
         }
@@ -135,7 +138,7 @@ public class Mill {
         put("resolution",effect);
         if(effect.equals("peace")) put("cartsReturned",3);
       }else require(num(p)>=cost);
-      put(p,num(p)-cost);
+      put(payer,num(payer)-cost);
       if(effect.equals("publish")||effect.equals("hide"))put("disclosure",effect);
       if(effect.equals("inspect")) put("evidence",get("truth"));
       put("node",e.to); put("log",get("log")+" / "+e.log); put("decision",effect);
@@ -242,7 +245,7 @@ public class Mill {
       rival.act("letter","p1","inspect",0); rival.act("proof","p1","publish",1);
       denied(()->rival.vote("p2","A","peace"));
       rival.contribute("p1","talk"); rival.contribute("p1","aid");
-      rival.vote("p1","A","battle"); rival.act("win","p1","battle",2);
+      rival.vote("p1","A","battle"); denied(()->rival.act("enemy","p2","battle",2)); rival.act("win","p1","battle",2);
       rival.act("fee","p2","claim",3);
       require(rival.num("p2")==rule("cash")+rule("fee"));
       rival.save();
@@ -255,6 +258,17 @@ public class Mill {
         good.replace("|proof|","|missing|"),good.replace("|end|","|talk|"),
         good+"orphan|always|x|y|0|inspect|end|-|x\n")){
         try{parse(script,bad);throw new AssertionError();}catch(IOException expected){}
+      }
+      for(String closer:List.of("p1","p2")){
+        var m=new Mill(dir.resolve("closed.save"),2);
+        m.prepare(); m.act("1","p1","inspect",0); m.act("2","p2","hide",1);
+        m.vote("p1","A","battle");m.vote("p2","A","battle");m.save();
+        var fresh=open(m.path);fresh.act("3",closer,"battle",2);
+        require(fresh.num("p1")==70 && fresh.num("p2")==90);
+        fresh.act("4","p1","claim",3); fresh.act("5","p2","claim",4); fresh.save();
+        var paid=open(m.path);
+        for(String player:List.of("p1","p2")) denied(()->paid.act("new",player,"claim",5));
+        require(paid.num("p1")==95 && paid.num("p2")==120);
       }
       System.out.println("PASS");
     }
