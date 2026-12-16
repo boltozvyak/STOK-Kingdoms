@@ -80,7 +80,9 @@ public final class Warehouse {
     Transfer prior=journal.get(id);
     if(prior!=null){require(prior.equals(requested));return false;}
     if(action==Action.SHIFT){
-      require(id.startsWith("@mine/") && !item.isBlank() && quantity==1);
+      require(id.startsWith("@mine/") && !item.isBlank() &&
+          (quantity==1 || (id.startsWith("@mine//day/") && item.startsWith("rotation-v2:") &&
+          quantity<=item.substring("rotation-v2:".length()).split(",").length)));
       journal.put(id,requested);cached=null;return true;
     }
     boolean held=action==Action.RETURN;
@@ -128,21 +130,52 @@ public final class Warehouse {
     Warehouse w=open(file);
     if(!w.journal.containsKey("@mine//day/0"))
       require(w.journal.values().stream().noneMatch(t->t.action==Action.SHIFT));
-    String policy="rotation-v1:"+String.join(",",roster);
+    String ids=String.join(",",roster);
+    Transfer initial=w.journal.get("@mine//day/0");
+    boolean legacy=initial!=null && initial.item.equals("rotation-v1:"+ids);
+    String policy=(legacy?"rotation-v1:":"rotation-v2:")+ids;
     int added=0;
     for(long day=first;day<first+days;day++){
       String key="@mine//day/"+day;
-      if(day>0)require(new Transfer(Action.SHIFT,policy,1).equals(w.journal.get("@mine//day/"+(day-1))));
-      boolean fresh=w.recordTransfer(key,Action.SHIFT,policy,1);
-      int lead=(int)(day%roster.size());
+      int lead=0;
+      if(day>0){
+        Transfer prev=w.journal.get("@mine//day/"+(day-1));
+        require(prev!=null && prev.action==Action.SHIFT && policy.equals(prev.item));
+        lead=legacy?(int)(day%roster.size()):prev.quantity-1;
+        require(lead>=0 && lead<roster.size());
+      }
+      Transfer saved=w.journal.get(key);
+      boolean fresh=saved==null;
+      if(!fresh)require(saved.action==Action.SHIFT && policy.equals(saved.item) && saved.quantity<=roster.size());
+      if(fresh && legacy)require(w.recordTransfer(key,Action.SHIFT,policy,1));
+      var batch=new ArrayList<DayOutput>();
+      long demand=0;
+      String sample=null;
+      for(int i=0;i<roster.size();i++){
+        DayOutput entry=schedule.get(day,i);
+        batch.add(entry);
+        demand+=entry.output.oreOrder.size();
+        if(!entry.output.oreOrder.isEmpty())sample=entry.output.oreOrder.getFirst();
+      }
+      int room=sample==null?0:w.room(sample);
+      boolean contested=!legacy && fresh && room>0 && demand>room;
+      int next=lead;
       for(int offset=0;offset<roster.size();offset++){
         int i=(lead+offset)%roster.size();
-        DayOutput entry=schedule.get(day,i);
+        DayOutput entry=batch.get(i);
         Output output=entry.output;
         boolean changed=w.acceptShift(roster.get(i),entry.seed,day,output.signature,output.goods,output.oreOrder);
         require(changed==fresh);
+        if(contested && room>0){
+          int left=w.room(sample);
+          if(left<room)next=(i+1)%roster.size();
+          room=left;
+        }
       }
-      if(fresh)added++;
+      if(fresh){
+        if(!legacy)require(w.recordTransfer(key,Action.SHIFT,policy,next+1));
+        added++;
+      }
     }
     if(added!=0)w.save(file);
     return added;

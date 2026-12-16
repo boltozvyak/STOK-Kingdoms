@@ -65,6 +65,33 @@ public final class Settlement {
         Warehouse.Group.QUEST,0,Warehouse.Group.FOOD,0);
     new Warehouse(rules,limits,120,0,stone==0?Map.of():Map.of(STONE,stone)).save(store);
   }
+  static void testRotation(Path dir)throws Exception{
+    var level=Production.load(Path.of("data/production.csv")).get(4);
+    var roster=List.of(new Source("a",6,level,false),new Source("b",77,level,false));
+    for(int period:List.of(1,2,3,4)){
+      Path file=dir.resolve("period"+period);
+      create(file,320,1);
+      int day=0;
+      if(period==4){
+        calendar(file,roster,0,1);
+        check(Warehouse.commit(file,"warmup",Warehouse.Action.TAKE,COMMON,1));day++;
+      }
+      int start=day,step=period==4?2:period;
+      for(int n=0;n<60;n++){
+        check(calendar(file,n%2==0?roster:roster.reversed(),day,step)==step);
+        check(Warehouse.commit(file,"sale"+n,Warehouse.Action.TAKE,COMMON,1));
+        day+=step;
+      }
+      var receipts=Warehouse.open(file).snapshot().receipts();
+      int a=0,b=0;
+      for(int i=start;i<day;i++){
+        if(receipts.containsKey("@mine/a/"+i+"/"+COMMON))a++;
+        if(receipts.containsKey("@mine/b/"+i+"/"+COMMON))b++;
+      }
+      System.out.println("period="+step+" start="+start+" a="+a+" b="+b);
+      check(a+b==60 && Math.abs(a-b)<=2);
+    }
+  }
   static void testCalendar(Path dir)throws Exception{
     var levels=Production.load(Path.of("data/production.csv"));
     var a=new Source("a",6,levels.getFirst(),false);
@@ -104,7 +131,7 @@ public final class Settlement {
   public static void main(String[] args)throws Exception{
     var level=Production.load(Path.of("data/production.csv")).getLast();
     Path dir=Files.createTempDirectory("settlement"),full=dir.resolve("full"),free=dir.resolve("free");
-    testCalendar(dir);
+    testCalendar(dir);testRotation(dir);
     create(full,320,5000);create(free,0,5000);
     for(int i=0;i<10;i++){
       for(Path store:List.of(full,free))check(mine(store,"mine_a",77,level,i,false));
