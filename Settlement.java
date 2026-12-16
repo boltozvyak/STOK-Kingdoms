@@ -26,6 +26,26 @@ public final class Settlement {
     }
     return Warehouse.receiveShifts(store,source,seed,first,outputs);
   }
+  record Source(String id,long seed,Production.Level level,boolean building){}
+  // Each day is the unit of allocation, regardless of the size of the catch-up call.
+  static int calendar(Path store,List<Source> sources,long first,int days)throws IOException{
+    if(days<1 || days>1008 || first<0 || first>Long.MAX_VALUE-days || sources.isEmpty())
+      throw new IllegalArgumentException("calendar interval");
+    var sorted=new TreeMap<String,Source>();
+    for(Source s:sources){
+      if(s.id==null || !s.id.matches("[a-z0-9_]{1,48}") || s.level==null || sorted.put(s.id,s)!=null)
+        throw new IllegalArgumentException("invalid or duplicate mine");
+    }
+    var roster=List.copyOf(sorted.values());
+    return Warehouse.receiveCalendar(store,List.copyOf(sorted.keySet()),first,days,(day,index)->{
+      Source s=roster.get(index);
+      var draws=new ArrayList<Production.Material>();
+      var b=new Production.Mine(s.seed,day).work(s.level,day,s.level.blocks(),s.building,draws);
+      var output=new Warehouse.Output(s.level+"|"+s.building,Map.of(STONE,b.stone(),COMMON,b.common(),
+          RARE,b.rare(),DIAMOND,b.diamond(),NETHERITE,b.netherite()),draws.stream().map(Settlement::item).toList());
+      return new Warehouse.DayOutput(s.seed,output);
+    });
+  }
   static String item(Production.Material material){
     return switch(material){
       case COMMON -> COMMON;
@@ -45,9 +65,46 @@ public final class Settlement {
         Warehouse.Group.QUEST,0,Warehouse.Group.FOOD,0);
     new Warehouse(rules,limits,120,0,stone==0?Map.of():Map.of(STONE,stone)).save(store);
   }
+  static void testCalendar(Path dir)throws Exception{
+    var levels=Production.load(Path.of("data/production.csv"));
+    var a=new Source("a",6,levels.getFirst(),false);
+    var b=new Source("b",77,levels.getLast(),false);
+    var roster=List.of(a,b);
+    Path whole=dir.resolve("calendar");
+    create(whole,320,256);
+    check(calendar(whole,roster,0,1008)==1008);
+    check(calendar(whole,roster.reversed(),0,1008)==0);
+    check(Warehouse.open(whole).room(COMMON)==0);
+    for(int size:new int[]{1,12,24,48}){
+      Path split=dir.resolve("split-"+size);
+      create(split,320,256);
+      for(int i=0;i<48;i+=size)check(calendar(split,roster.reversed(),i,size)==size);
+      check(calendar(split,roster,48,960)==960);
+      check(Files.mismatch(whole,split)==-1);
+    }
+    byte[] before=Files.readAllBytes(whole);
+    try{calendar(whole,List.of(a),1008,1);throw new AssertionError();}catch(IllegalArgumentException expected){}
+    try{calendar(whole,List.of(a,a),1008,1);throw new AssertionError();}catch(IllegalArgumentException expected){}
+    try{mine(whole,"a",6,a.level,1008,false);throw new AssertionError();}catch(IllegalArgumentException expected){}
+    try{calendar(whole,List.of(a,new Source("b",78,b.level,false)),1008,1);throw new AssertionError();}
+    catch(IllegalArgumentException expected){}
+    check(Arrays.equals(before,Files.readAllBytes(whole)));
+    Path online=dir.resolve("online"),offline=dir.resolve("offline");
+    for(Path store:List.of(online,offline)){
+      create(store,320,256);
+      for(int start:new int[]{0,24}){
+        int chunk=store.equals(online)?1:24;
+        for(int day=start;day<start+24;day+=chunk)calendar(store,roster,day,chunk);
+        check(Warehouse.commit(store,"sale"+start,Warehouse.Action.TAKE,COMMON,30));
+      }
+    }
+    check(Files.mismatch(online,offline)==-1);
+    System.out.println(Warehouse.open(whole).snapshot().available());
+  }
   public static void main(String[] args)throws Exception{
     var level=Production.load(Path.of("data/production.csv")).getLast();
     Path dir=Files.createTempDirectory("settlement"),full=dir.resolve("full"),free=dir.resolve("free");
+    testCalendar(dir);
     create(full,320,5000);create(free,0,5000);
     for(int i=0;i<10;i++){
       for(Path store:List.of(full,free))check(mine(store,"mine_a",77,level,i,false));

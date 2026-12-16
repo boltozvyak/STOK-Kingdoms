@@ -111,11 +111,40 @@ public final class Warehouse {
     shifts=List.copyOf(shifts);
     require(!shifts.isEmpty() && shifts.size()<=1008 && first>=0 && first<=Long.MAX_VALUE-shifts.size());
     Warehouse copy=open(file);
+    require(!copy.journal.containsKey("@mine//day/0"));
     int added=0;
     for(Output output:shifts){
       if(copy.acceptShift(mine,seed,first++,output.signature,output.goods,output.oreOrder))added++;
     }
     if(added>0)copy.save(file);
+    return added;
+  }
+  record DayOutput(long seed,Output output){}
+  interface Schedule {DayOutput get(long day,int index);}
+  static int receiveCalendar(Path file,List<String> roster,long first,int days,Schedule schedule)throws IOException{
+    roster=List.copyOf(roster);
+    require(!roster.isEmpty() && roster.equals(List.copyOf(new TreeSet<>(roster))));
+    require(days>0 && days<=1008 && first>=0 && first<=Long.MAX_VALUE-days);
+    Warehouse w=open(file);
+    if(!w.journal.containsKey("@mine//day/0"))
+      require(w.journal.values().stream().noneMatch(t->t.action==Action.SHIFT));
+    String policy="rotation-v1:"+String.join(",",roster);
+    int added=0;
+    for(long day=first;day<first+days;day++){
+      String key="@mine//day/"+day;
+      if(day>0)require(new Transfer(Action.SHIFT,policy,1).equals(w.journal.get("@mine//day/"+(day-1))));
+      boolean fresh=w.recordTransfer(key,Action.SHIFT,policy,1);
+      int lead=(int)(day%roster.size());
+      for(int offset=0;offset<roster.size();offset++){
+        int i=(lead+offset)%roster.size();
+        DayOutput entry=schedule.get(day,i);
+        Output output=entry.output;
+        boolean changed=w.acceptShift(roster.get(i),entry.seed,day,output.signature,output.goods,output.oreOrder);
+        require(changed==fresh);
+      }
+      if(fresh)added++;
+    }
+    if(added!=0)w.save(file);
     return added;
   }
   private static String shiftDigest(long seed,String original,List<String> oreOrder){
