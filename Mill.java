@@ -200,8 +200,8 @@ public class Mill {
           cost=lossTotal();
         }
         for(String voter:List.of("p1","p2")){
-          int due=voter.equals(payer) && !(assessed && defer)?cost:0;
-          if(effect.equals(get(voter+".vote"))) due=Math.addExact(due,num(voter+".held"));
+          long due=voter.equals(payer) && !(assessed && defer)?cost:0L;
+          if(effect.equals(get(voter+".vote"))) due+=num(voter+".held");
           require(num(voter)>=due);
         }
         for(String voter:List.of("p1","p2")){
@@ -224,6 +224,16 @@ public class Mill {
       put("node",e.to); put("log",get("log")+" / "+e.log); put("decision",effect);
     }
     put("op."+id,signature); put("rev",rev+1);
+  }
+  // Trusted receipt from outside this demo. Only cover the outstanding shortfall.
+  synchronized void creditShortfall(String event,String receipt,String player,int amount){
+    require(event!=null && event.equals(get("peace.event")) && receipt!=null && !receipt.isBlank()
+        && get("peace.payer").equals(player) && amount>0);
+    String key="op."+receipt, signature="income/"+player+"/"+amount;
+    if(get(key)!=null){require(signature.equals(get(key)));return;}
+    int cash=num(player),rev=num("rev");
+    require(cash>=0 && (long)cash+amount<=num("peace.due") && rev<Integer.MAX_VALUE);
+    put(player,cash+amount);put(key,signature);put("rev",rev+1);
   }
   synchronized void settle(String event,String id,String player,int amount,boolean carts){
     require(event.equals(get("peace.event")) && player.equals(get("peace.payer")) && !id.isBlank());
@@ -353,6 +363,38 @@ public class Mill {
       var intact=open(assessedPath);require(intact.num("peace.due")==8);
       intact.s.remove("loss.proof");
       try{intact.save();throw new AssertionError();}catch(IOException expected){}
+      var funded=open(assessedPath);
+      denied(()->funded.creditShortfall("deal","pay","p2",8));
+      denied(()->funded.creditShortfall("deal","pay","p1",9));
+      denied(()->funded.creditShortfall("deal","first","p1",8));
+      denied(()->funded.creditShortfall("deal","pay","p1",0));
+      funded.creditShortfall("deal","pay","p1",8);funded.save();
+      var resumed=open(assessedPath);
+      resumed.creditShortfall("deal","pay","p1",8);
+      denied(()->resumed.creditShortfall("deal","pay","p1",7));
+      denied(()->resumed.creditShortfall("deal","other","p1",1));
+      require(resumed.num("p1")==8 && resumed.num("rev")==5);
+      resumed.settle("deal","rest","p1",8,false);
+      denied(()->resumed.act("early","p1","claim",6));
+      resumed.settle("deal","return","p1",0,true);
+      resumed.act("c1","p1","claim",7);resumed.act("c2","p2","claim",8);
+      resumed.save();var paid=open(assessedPath);
+      paid.creditShortfall("deal","pay","p1",8);
+      paid.act("c1","p1","claim",7);paid.act("c2","p2","claim",8);
+      for(String p:List.of("p1","p2"))denied(()->paid.act("again",p,"claim",9));
+      require(paid.num("rev")==9 && paid.num("peace.received")==13 && paid.num("peace.due")==0
+          && paid.num("p1")==25 && paid.num("p2")==120);
+      var maxPath=dir.resolve("max-loss");
+      var maxLoss=new Mill(maxPath,4096);maxLoss.prepare();
+      maxLoss.act("i","p1","inspect",0);maxLoss.act("p","p2","publish",1);
+      maxLoss.assessLoss("D",Integer.MAX_VALUE,0);
+      for(String side:List.of("A","B"))maxLoss.acceptLoss(side,"D",Integer.MAX_VALUE);
+      for(String voter:List.of("p1","p2"))maxLoss.vote(voter,"A","peace");
+      var before=maxLoss.s.clone();
+      denied(()->maxLoss.act("deal","p1","peace",2));
+      require(before.equals(maxLoss.s));
+      maxLoss.resolve("deal","p1","peace",2,true);maxLoss.save();
+      require(open(maxPath).num("peace.due")==Integer.MAX_VALUE);
       var path=dir.resolve("deferred");
       var a=new Mill(path,4096);a.prepare();
       a.act("1","p1","inspect",0);a.act("2","p2","publish",1);
