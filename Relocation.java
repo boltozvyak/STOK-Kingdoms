@@ -1,4 +1,7 @@
 import java.util.*;
+import java.io.*;
+import java.nio.file.*;
+import java.util.zip.CRC32;
 
 /** Settlement housing and recovery points. Only committed events belong in the world log. */
 public final class Relocation {
@@ -71,7 +74,87 @@ public final class Relocation {
     return true;
   }
   private static void check(boolean ok){if(!ok)throw new AssertionError();}
-  public static void main(String[] args){
+  // Persist the initial map and accepted events together. Replay rebuilds all indexes.
+  private static final int FORMAT=0x524c4f31;
+  private static void write(Path path,byte[] body)throws IOException{
+    CRC32 crc=new CRC32();crc.update(body);
+    Path tmp=Files.createTempFile(path.toAbsolutePath().getParent(),"relocation-",".tmp");
+    try{
+      try(var out=new DataOutputStream(Files.newOutputStream(tmp,StandardOpenOption.WRITE,StandardOpenOption.SYNC))){
+        out.write(body);out.writeInt((int)crc.getValue());
+      }
+      Files.move(tmp,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+    }finally{Files.deleteIfExists(tmp);}
+  }
+  private interface Operation {boolean run()throws IOException;}
+  private static synchronized boolean locked(Path path,Operation operation)throws IOException{
+    try(var ch=java.nio.channels.FileChannel.open(Path.of(path+".lock"),StandardOpenOption.CREATE,
+        StandardOpenOption.WRITE);var lock=ch.lock()){
+      return operation.run();
+    }
+  }
+  static void create(Path path,Map<String,String> residents,Set<String> slots,Set<String> locations)throws IOException{
+    var start=new Relocation(residents,slots,locations);
+    var bytes=new ByteArrayOutputStream();
+    try(var out=new DataOutputStream(bytes)){
+      out.writeInt(FORMAT);
+      out.writeInt(start.homes.size());
+      for(var row:new TreeMap<>(start.homes).entrySet()){
+        out.writeUTF(row.getKey());out.writeUTF(row.getValue());
+      }
+      for(var ids:List.of(start.slots,start.points.keySet())){
+        out.writeInt(ids.size());
+        for(String id:new TreeSet<>(ids))out.writeUTF(id);
+      }
+    }
+    locked(path,()->{
+      if(!Files.notExists(path))throw new FileAlreadyExistsException(path.toString());
+      write(path,bytes.toByteArray());return true;
+    });
+  }
+  private static int count(DataInputStream in)throws IOException{
+    int n=in.readInt();
+    if(n<0 || n>in.available()/2)throw new IOException("invalid count");
+    return n;
+  }
+  private static Set<String> ids(DataInputStream in)throws IOException{
+    Set<String> result=new HashSet<>();
+    for(int i=count(in);i>0;i--)if(!result.add(in.readUTF()))throw new IOException("duplicate location");
+    return result;
+  }
+  private static Relocation decode(byte[] data)throws IOException{
+    if(data.length<8)throw new IOException("short relocation log");
+    CRC32 crc=new CRC32();crc.update(data,0,data.length-4);
+    if((int)crc.getValue()!=java.nio.ByteBuffer.wrap(data).getInt(data.length-4))throw new IOException("relocation checksum");
+    try(var in=new DataInputStream(new ByteArrayInputStream(data,0,data.length-4))){
+      if(in.readInt()!=FORMAT)throw new IOException("relocation format");
+      var start=new HashMap<String,String>();
+      for(int i=count(in);i>0;i--)if(start.put(in.readUTF(),in.readUTF())!=null)throw new IOException("duplicate NPC");
+      var state=new Relocation(start,ids(in),ids(in));
+      while(in.available()>0){
+        Action action=Action.valueOf(in.readUTF());
+        Move move=new Move(in.readUTF(),in.readUTF(),in.readUTF(),in.readUTF(),in.readUTF());
+        if(!state.apply(new Event(action,move,in.readUTF(),in.readLong())))throw new IOException("invalid relocation sequence");
+      }
+      return state;
+    }catch(IllegalArgumentException e){throw new IOException("invalid relocation record",e);}
+  }
+  static Relocation open(Path path)throws IOException{return decode(Files.readAllBytes(path));}
+  static boolean commit(Path path,Event event)throws IOException{
+    return locked(path,()->{
+      byte[] data=Files.readAllBytes(path);
+      if(!decode(data).apply(event))return false;
+      var bytes=new ByteArrayOutputStream();
+      bytes.write(data,0,data.length-4);
+      try(var out=new DataOutputStream(bytes)){
+        Move m=event.move;
+        for(String field:List.of(event.action.name(),m.request,m.trip,m.npc,m.from,m.to,event.location))out.writeUTF(field);
+        out.writeLong(event.revision);
+      }
+      write(path,bytes.toByteArray());return true;
+    });
+  }
+  public static void main(String[] args)throws Exception{
     String target="house_a_02/0";
     Move a=new Move("M29","T29","B.npc.29","house_b_08/1",target);
     Move b=new Move("M28","T28","B.npc.28","house_b_08/0",target);
@@ -101,11 +184,33 @@ public final class Relocation {
     Event place=new Event(Action.PLACE,b,"E1",3);
     check(state.apply(place) && !state.apply(place));
     Event arrival=new Event(Action.ARRIVE,b,target,0);
+    Path file=Files.createTempDirectory("relocation-test").resolve("moves");
+    create(file,initial,slots,Set.of("E1","E2"));
+    for(Event e:prefix)check(commit(file,e));
+    check(open(file).point("E1").equals(new Point(a.trip,1,true)));
+    byte[] before=Files.readAllBytes(file);
+    check(!commit(file,new Event(Action.RESERVE,b,"E1",1)));
+    check(!commit(file,new Event(Action.ARRIVE,a,target,0)));
+    check(Arrays.equals(before,Files.readAllBytes(file)));
+    check(commit(file,exit) && commit(file,new Event(Action.RESERVE,b,"E1",2)));
+    check(commit(file,place) && !commit(file,exit) && !commit(file,arrival));
+    check(commit(file,new Event(Action.EXIT,b,"E1",3)));
+    try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)){
+      var first=pool.submit(()->commit(file,arrival));
+      var second=pool.submit(()->commit(file,arrival));
+      check(first.get()!=second.get());
+    }
+    byte[] complete=Files.readAllBytes(file);
+    check(!commit(file,arrival) && Arrays.equals(complete,Files.readAllBytes(file)));
+    Path bad=file.resolveSibling("bad");
+    Files.write(bad,Arrays.copyOf(complete,complete.length-1));
+    try{commit(bad,arrival);throw new AssertionError();}catch(IOException expected){}
     check(!state.apply(arrival) && state.apply(new Event(Action.EXIT,b,"E1",3)));
     check(!state.apply(new Event(Action.ARRIVE,new Move(b.request,a.trip,b.npc,b.from,target),target,0)));
     check(!state.apply(new Event(Action.ARRIVE,b,"E1",0)));
     check(state.apply(arrival) && !state.apply(arrival));
     initial.put(b.npc,target);
+    check(open(file).homes().equals(initial) && open(file).point("E2").equals(new Point(third.trip,1,true)));
     check(state.homes().equals(initial) && new HashSet<>(state.homes().values()).size()==63);
     check(state.point("E2").equals(new Point(third.trip,1,true)));
     System.out.println("PASS relocation cancellation, point handoff and one arrival");
