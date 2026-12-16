@@ -7,21 +7,45 @@ old,LEG05,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, ph
 old,LEG06,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL]]"
 old,LEG07,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=TRAVEL]]"
 old,LEG08,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=HOME], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=TRAVEL]]"
-old,LEG-CRC,PASS,"java.lang.IllegalArgumentException: resident checksum"
-old,LEG-short,PASS,"java.lang.IllegalArgumentException: resident checksum"
-old,LEG-version,PASS,"java.lang.IllegalArgumentException: resident version"
-old,LEG-duplicate,PASS,"java.lang.IllegalArgumentException: event id"
-old,LEG-tail,PASS,"java.lang.IllegalArgumentException: trailing resident data"
-new,LEG01,FAIL,"java.lang.IllegalArgumentException: version"
-new,LEG02,FAIL,"java.lang.IllegalArgumentException: version"
-new,LEG03,FAIL,"java.lang.IllegalArgumentException: version"
-new,LEG04,FAIL,"java.lang.IllegalArgumentException: version"
-new,LEG05,FAIL,"java.lang.IllegalArgumentException: version"
-new,LEG06,FAIL,"java.lang.IllegalArgumentException: version"
-new,LEG07,FAIL,"java.lang.IllegalArgumentException: version"
-new,LEG08,FAIL,"java.lang.IllegalArgumentException: version"
-new,LEG-CRC,SKIP,"java.lang.IllegalArgumentException: version"
-new,LEG-short,SKIP,"java.lang.IllegalArgumentException: version"
-new,LEG-version,PASS,"java.lang.IllegalArgumentException: version"
-new,LEG-duplicate,SKIP,"java.lang.IllegalArgumentException: version"
-new,LEG-tail,SKIP,"java.lang.IllegalArgumentException: version"
+old,LEG-CRC,PASS,java.lang.IllegalArgumentException: resident checksum
+old,LEG-short,PASS,java.lang.IllegalArgumentException: resident checksum
+old,LEG-version,PASS,java.lang.IllegalArgumentException: resident version
+old,LEG-duplicate,PASS,java.lang.IllegalArgumentException: event id
+old,LEG-tail,PASS,java.lang.IllegalArgumentException: trailing resident data
+new,LEG01,FAIL,java.lang.IllegalArgumentException: version
+new,LEG02,FAIL,java.lang.IllegalArgumentException: version
+new,LEG03,FAIL,java.lang.IllegalArgumentException: version
+new,LEG04,FAIL,java.lang.IllegalArgumentException: version
+new,LEG05,FAIL,java.lang.IllegalArgumentException: version
+new,LEG06,FAIL,java.lang.IllegalArgumentException: version
+new,LEG07,FAIL,java.lang.IllegalArgumentException: version
+new,LEG08,FAIL,java.lang.IllegalArgumentException: version
+new,LEG-CRC,SKIP,java.lang.IllegalArgumentException: version
+new,LEG-short,SKIP,java.lang.IllegalArgumentException: version
+new,LEG-version,PASS,java.lang.IllegalArgumentException: version
+new,LEG-duplicate,SKIP,java.lang.IllegalArgumentException: version
+new,LEG-tail,SKIP,java.lang.IllegalArgumentException: version
+suite,Y2-direct-0,PASS,"seed=42 shift=0 mode=direct initial=0 | PASS [stale, applied] final=1 replay=false conflict=rejected journal=equal"
+suite,Y2-direct-319,PASS,"seed=42 shift=0 mode=direct initial=319 | PASS [stale, applied] final=320 replay=false conflict=rejected journal=equal"
+suite,Y2-direct-320,PASS,"seed=42 shift=0 mode=direct initial=320 | PASS [stale, applied] final=320 replay=false conflict=rejected journal=equal"
+suite,Y2-submit-0,PASS,"seed=42 shift=0 mode=submit initial=0 | PASS [applied, replay] final=1 replay=false conflict=rejected journal=equal"
+suite,Y2-submit-319,PASS,"seed=42 shift=0 mode=submit initial=319 | PASS [applied, replay] final=320 replay=false conflict=rejected journal=equal"
+suite,Y2-submit-320,PASS,"seed=42 shift=0 mode=submit initial=320 | PASS [replay, applied] final=320 replay=false conflict=rejected journal=equal"
+suite,Y2-crash-0,PASS,seed=42 shift=0 mode=crash initial=0 | PASS commit -> halt(73) final=1 replay=false conflict=rejected journal=equal
+suite,Y2-crash-319,PASS,seed=42 shift=0 mode=crash initial=319 | PASS commit -> halt(73) final=320 replay=false conflict=rejected journal=equal
+suite,Y2-crash-320,PASS,seed=42 shift=0 mode=crash initial=320 | PASS commit -> halt(73) final=320 replay=false conflict=rejected journal=equal
+suite,Y3-old-write,PASS,PASS duration 1199 pending=-1 -> 1200 pending=0
+suite,Y3-old-read,PASS,"PASS UUID, pendingDay, ledger replay, serial=1, stock equal, duplicate ack rejected"
+suite,Y3-new-write,PASS,PASS duration 1199 pending=-1 -> 1200 pending=0
+suite,Y3-new-read,PASS,"PASS UUID, pendingDay, ledger replay, serial=1, stock equal, duplicate ack rejected"
+suite,Y3-migration,FAIL,"Exception in thread ""main"" java.io.IOException: Invalid settlement snapshot | Caused by: java.lang.IllegalArgumentException: version"
+suite,Residents,ENV,"View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=WORK] | View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL] | View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL] | View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL] | View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL] | restore | View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=WORK] |"
+suite,Bridge,PASS,"PASS y=80 sites=6 blocks=1304 paths=117 | PASS model shift, UUID reload and five home arrivals | PASS y=-60 sites=6 blocks=1304 paths=117 | PASS model shift, UUID reload and five home arrivals"
+suite,W78,PASS,"PASS W78 two JVMs ABSENT -> CONFIRMED / CONFLICT, halt=73, stock=319, receipts=1"
+suite,W79-81,PASS,"PASS W79 direct pairs=3 {APPLIED=3, STALE=3} | PASS W79 submit pairs=3 {APPLIED=3, REPLAY=3} | PASS W80 full + replay, gap, seed, quantity, composition, SHIFT status INVALID, corrupt file IO | PASS W81 catchUp 1009 rejected; 1008+1 == 503+506; overlap=0"
+suite,W82-84,PASS,"PASS W82 E1 cancel -> handoff, EXIT blocked, Z184..181 blocked, Z180 accepted, arrival once | PASS W83 old active EXIT replayed, original bytes stable, journal extended once | PASS W84 NPC -> BOOK one reward +25, history stable, damaged save rejected"
+suite,W85,PASS,"PASS W85 checker: translation, order, bad offset, duplicate, capacity | PASS W85 external six entrances"
+suite,W86,PASS,"PASS W86 five residents, 0/2000/13000, replay, restart, lifecycle, corruption"
+suite,minimal-write,PASS,
+suite,minimal-read,FAIL,"Exception in thread ""main"" java.lang.IllegalArgumentException: version"
+suite,Residents-retest,PASS,"52 checks, exit 0, residents-retest.log"

@@ -44,7 +44,7 @@ for set in old new; do
     fi
     if [[ $set == old ]]; then
         jvm old Legacy generate "$tmp/io" "$fix/sites.csv" || continue
-        if [[ ${GENERATE:-0} == 1 ]]; then cp io/LEG*.bin "$fix/" || exit 2; fi
+        if [[ -n ${EXPORT_FIXTURES:-} ]]; then cp io/LEG*.bin "$EXPORT_FIXTURES/" || exit 2; fi
         for f in io/LEG*.bin; do
             cmp "$f" "$fix/${f##*/}" || { echo "ENV fixture drift $f"; ((envfail+=1)); }
         done
@@ -55,6 +55,33 @@ if [[ -f "$fix/SHA256SUMS" ]]; then
     (cd "$fix" && sha256sum -c SHA256SUMS) || ((envfail+=1))
 fi
 # Additional suites run independently of the migration outcome.
+if step compile-core ENV "${javac_cmd[@]}" -d core "$pkg"/core/*.java "$qa/Economy.java"; then
+    for mode in direct submit crash; do
+        for stock in 0 319 320; do
+            step "Y2-$mode-$stock" MODEL java -ea -Djava.io.tmpdir="$tmp/io" -cp "$tmp/core:$res" ru.stok.kingdoms.core.Economy "$mode" "$stock"
+        done
+    done
+else
+    omit Y2
+fi
+for set in old new; do
+    if [[ ! -f $set/Legacy.class || ! -f core/ru/stok/kingdoms/core/MineLedger.class ]]; then
+        omit "Y3-$set"; continue
+    fi
+    if ! step "compile-demo-$set" ENV "${javac_cmd[@]}" -cp "$set:core" -d "$set" "$pkg"/Demo{Layout,State}.java "$qa/DemoProbe.java"; then
+        omit "Y3-$set"; continue
+    fi
+    cpDemo="$tmp/$set:$tmp/core:$res"
+    demo=(java -ea -Djava.io.tmpdir="$tmp/io" -cp "$cpDemo" ru.stok.kingdoms.DemoProbe)
+    if step "Y3-$set-write" MODEL "${demo[@]}" write "$tmp/$set.demo"; then
+        step "Y3-$set-read" MODEL "${demo[@]}" read "$tmp/$set.demo"
+    else omit "Y3-$set-read"; fi
+    if [[ $set == new ]]; then
+        if [[ -f old.demo ]]; then step Y3-migration MODEL "${demo[@]}" read "$tmp/old.demo"
+        else omit Y3-migration; fi
+    fi
+done
+if [[ ${BASELINE:-0} == 1 ]]; then source "$qa/baseline.sh"; fi
 echo "SUMMARY failed_suites=$model environment=$envfail skipped_suites=$skip"
 ((envfail==0)) || exit 2
 ((model==0)) || exit 1

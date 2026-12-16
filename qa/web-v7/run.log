@@ -1,0 +1,199 @@
+openjdk version "21.0.13.1" 2026-11-17
+OpenJDK Runtime Environment (build 21.0.13.1+2-1-deb13u1-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13.1+2-1-deb13u1-Debian, mixed mode, sharing)
+920665279581ba037bdf750d015685bb3e490f7c3afbe452d6bfd3c612250dae  PROJECT/fallback-residents/src/main/java/ru/stok/residents/Residents.java
+BEGIN compile-old
+OK compile-old
+BEGIN Legacy-old
+ORACLE,LEG01,53524d01,42,-1,create,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=HOME], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=HOME], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=HOME], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=HOME], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=HOME]]"
+ORACLE,LEG02,53524d01,42,0,advance(0),"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=HOME], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=HOME], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=HOME], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=HOME], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=HOME]]"
+ORACLE,LEG03,53524d01,42,2000,advance(2000),"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]]"
+ORACLE,LEG04,53524d01,42,2000,2000 ARRIVE(a1 miner mine_a),"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=WORK], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]]"
+ORACLE,LEG05,53524d01,42,2000,2000 UNLOAD(u1 miner) LOAD(l1 miner),"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]]"
+ORACLE,LEG06,53524d01,42,2000,2000 DEATH(d1 helper),"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL]]"
+ORACLE,LEG07,53524d01,42,13000,2000 ARRIVE(a1 miner mine_a) -> 13000,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=TRAVEL]]"
+ORACLE,LEG08,53524d01,42,24000,2000 -> 13000 ARRIVE(h1 miner house_a_01) -> 23999 -> 24000,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=HOME], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=TRAVEL]]"
+OK Legacy-old
+BEGIN Legacy-old
+ROW,old,LEG01,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=HOME], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=HOME], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=HOME], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=HOME], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=HOME]]"
+ROW,old,LEG02,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=HOME], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=HOME], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=HOME], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=HOME], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=HOME]]"
+ROW,old,LEG03,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]]"
+ROW,old,LEG04,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=WORK], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]]"
+ROW,old,LEG05,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]]"
+ROW,old,LEG06,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL]]"
+ROW,old,LEG07,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=TRAVEL], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=TRAVEL]]"
+ROW,old,LEG08,PASS,"[View[id=A.npc.01, home=house_a_01, job=MINER, target=house_a_01, phase=HOME], View[id=A.npc.02, home=house_a_01, job=PORTER, target=house_a_01, phase=TRAVEL], View[id=A.npc.03, home=house_a_01, job=MILLER, target=house_a_01, phase=TRAVEL], View[id=A.npc.04, home=house_a_01, job=ELDER, target=house_a_01, phase=TRAVEL], View[id=A.npc.05, home=house_a_02, job=HELPER, target=house_a_02, phase=TRAVEL]]"
+ROW,old,LEG-CRC,PASS,"java.lang.IllegalArgumentException: resident checksum"
+ROW,old,LEG-short,PASS,"java.lang.IllegalArgumentException: resident checksum"
+ROW,old,LEG-version,PASS,"java.lang.IllegalArgumentException: resident version"
+ROW,old,LEG-duplicate,PASS,"java.lang.IllegalArgumentException: event id"
+ROW,old,LEG-tail,PASS,"java.lang.IllegalArgumentException: trailing resident data"
+Y1 old PASS=13 FAIL=0 SKIP=0
+OK Legacy-old
+327e9215dcaafea3b1f2066aee6672a9ae7d4ef9ef27668f2fdf9c80b37576cf  PROJECT/residents/src/main/java/ru/stok/residents/Residents.java
+BEGIN compile-new
+OK compile-new
+BEGIN Legacy-new
+ROW,new,LEG01,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG02,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG03,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG04,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG05,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG06,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG07,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG08,FAIL,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG-CRC,SKIP,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG-short,SKIP,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG-version,PASS,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG-duplicate,SKIP,"java.lang.IllegalArgumentException: version"
+ROW,new,LEG-tail,SKIP,"java.lang.IllegalArgumentException: version"
+Y1 new PASS=1 FAIL=8 SKIP=4
+FAIL Legacy-new exit=1
+LEG-CRC.bin: OK
+LEG-duplicate.bin: OK
+LEG-short.bin: OK
+LEG-tail.bin: OK
+LEG-version.bin: OK
+LEG01.bin: OK
+LEG02.bin: OK
+LEG03.bin: OK
+LEG04.bin: OK
+LEG05.bin: OK
+LEG06.bin: OK
+LEG07.bin: OK
+LEG08.bin: OK
+sites.csv: OK
+BEGIN compile-core
+OK compile-core
+BEGIN Y2-direct-0
+seed=42 shift=0 mode=direct initial=0
+PASS [stale, applied] final=1 replay=false conflict=rejected journal=equal
+OK Y2-direct-0
+BEGIN Y2-direct-319
+seed=42 shift=0 mode=direct initial=319
+PASS [stale, applied] final=320 replay=false conflict=rejected journal=equal
+OK Y2-direct-319
+BEGIN Y2-direct-320
+seed=42 shift=0 mode=direct initial=320
+PASS [stale, applied] final=320 replay=false conflict=rejected journal=equal
+OK Y2-direct-320
+BEGIN Y2-submit-0
+seed=42 shift=0 mode=submit initial=0
+PASS [applied, replay] final=1 replay=false conflict=rejected journal=equal
+OK Y2-submit-0
+BEGIN Y2-submit-319
+seed=42 shift=0 mode=submit initial=319
+PASS [applied, replay] final=320 replay=false conflict=rejected journal=equal
+OK Y2-submit-319
+BEGIN Y2-submit-320
+seed=42 shift=0 mode=submit initial=320
+PASS [replay, applied] final=320 replay=false conflict=rejected journal=equal
+OK Y2-submit-320
+BEGIN Y2-crash-0
+seed=42 shift=0 mode=crash initial=0
+PASS commit -> halt(73) final=1 replay=false conflict=rejected journal=equal
+OK Y2-crash-0
+BEGIN Y2-crash-319
+seed=42 shift=0 mode=crash initial=319
+PASS commit -> halt(73) final=320 replay=false conflict=rejected journal=equal
+OK Y2-crash-319
+BEGIN Y2-crash-320
+seed=42 shift=0 mode=crash initial=320
+PASS commit -> halt(73) final=320 replay=false conflict=rejected journal=equal
+OK Y2-crash-320
+BEGIN compile-demo-old
+OK compile-demo-old
+BEGIN Y3-old-write
+PASS duration 1199 pending=-1 -> 1200 pending=0
+OK Y3-old-write
+BEGIN Y3-old-read
+PASS UUID, pendingDay, ledger replay, serial=1, stock equal, duplicate ack rejected
+OK Y3-old-read
+BEGIN compile-demo-new
+OK compile-demo-new
+BEGIN Y3-new-write
+PASS duration 1199 pending=-1 -> 1200 pending=0
+OK Y3-new-write
+BEGIN Y3-new-read
+PASS UUID, pendingDay, ledger replay, serial=1, stock equal, duplicate ack rejected
+OK Y3-new-read
+BEGIN Y3-migration
+Exception in thread "main" java.io.IOException: Invalid settlement snapshot
+	at ru.stok.kingdoms.DemoState.decode(DemoState.java:215)
+	at ru.stok.kingdoms.DemoProbe.recover(DemoProbe.java:31)
+	at ru.stok.kingdoms.DemoProbe.main(DemoProbe.java:54)
+Caused by: java.lang.IllegalArgumentException: version
+	at ru.stok.residents.Residents.restore(Residents.java:386)
+	at ru.stok.kingdoms.DemoState.decode(DemoState.java:207)
+	... 2 more
+FAIL Y3-migration exit=1
+BEGIN compile-controls
+OK compile-controls
+BEGIN Residents
+View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=WORK]
+View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL]
+View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL]
+View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL]
+View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]
+restore
+View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=WORK]
+View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL]
+View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL]
+View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL]
+View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]
+A0 PASS
+Exception in thread "main" java.nio.file.NoSuchFileException: data/ANTON-Residents.csv
+	at java.base/sun.nio.fs.UnixException.translateToIOException(UnixException.java:92)
+	at java.base/sun.nio.fs.UnixException.rethrowAsIOException(UnixException.java:106)
+	at java.base/sun.nio.fs.UnixException.rethrowAsIOException(UnixException.java:111)
+	at java.base/sun.nio.fs.UnixFileSystemProvider.newByteChannel(UnixFileSystemProvider.java:261)
+	at java.base/java.nio.file.Files.newByteChannel(Files.java:380)
+	at java.base/java.nio.file.Files.newByteChannel(Files.java:432)
+	at java.base/java.nio.file.spi.FileSystemProvider.newInputStream(FileSystemProvider.java:420)
+	at java.base/java.nio.file.Files.newInputStream(Files.java:160)
+	at java.base/java.nio.file.Files.newBufferedReader(Files.java:2910)
+	at java.base/java.nio.file.Files.readAllLines(Files.java:3405)
+	at java.base/java.nio.file.Files.readAllLines(Files.java:3446)
+	at ru.stok.residents.Check.rows(Check.java:152)
+	at ru.stok.residents.Check.full(Check.java:153)
+	at ru.stok.residents.Check.a1(Check.java:155)
+	at ru.stok.residents.Check.main(Check.java:197)
+FAIL Residents exit=1
+BEGIN Bridge
+PASS y=80 sites=6 blocks=1304 paths=117
+PASS model shift, UUID reload and five home arrivals
+PASS y=-60 sites=6 blocks=1304 paths=117
+PASS model shift, UUID reload and five home arrivals
+OK Bridge
+BEGIN W78
+PASS W78 two JVMs ABSENT -> CONFIRMED / CONFLICT, halt=73, stock=319, receipts=1
+OK W78
+BEGIN W79-81
+PASS W79 direct pairs=3 {APPLIED=3, STALE=3}
+PASS W79 submit pairs=3 {APPLIED=3, REPLAY=3}
+PASS W80 full + replay, gap, seed, quantity, composition, SHIFT status INVALID, corrupt file IO
+PASS W81 catchUp 1009 rejected; 1008+1 == 503+506; overlap=0
+OK W79-81
+BEGIN W82-84
+PASS W82 E1 cancel -> handoff, EXIT blocked, Z184..181 blocked, Z180 accepted, arrival once
+PASS W83 old active EXIT replayed, original bytes stable, journal extended once
+PASS W84 NPC -> BOOK one reward +25, history stable, damaged save rejected
+OK W82-84
+BEGIN W85
+PASS W85 checker: translation, order, bad offset, duplicate, capacity
+PASS W85 external six entrances
+OK W85
+BEGIN W86
+PASS W86 five residents, 0/2000/13000, replay, restart, lifecycle, corruption
+OK W86
+BEGIN compile-minimal
+OK compile-minimal
+BEGIN minimal-write
+OK minimal-write
+BEGIN minimal-read
+Exception in thread "main" java.lang.IllegalArgumentException: version
+	at ru.stok.residents.Residents.restore(Residents.java:386)
+	at Old.main(Old.java:10)
+FAIL minimal-read exit=1
+SUMMARY failed_suites=4 environment=0 skipped_suites=0
+EXIT 1

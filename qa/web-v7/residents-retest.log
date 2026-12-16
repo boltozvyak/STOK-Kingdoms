@@ -1,0 +1,91 @@
++ cp -R PROJECT/residents/data data
++ timeout 60s java -m jdk.compiler/com.sun.tools.javac.Main -source 21 -target 21 -encoding UTF-8 -d controls PROJECT/residents/src/main/java/ru/stok/residents/East.java PROJECT/residents/src/main/java/ru/stok/residents/Residents.java PROJECT/residents/src/main/java/ru/stok/residents/Roster.java PROJECT/residents/src/main/java/ru/stok/residents/ShiftAdapter.java PROJECT/residents/src/main/java/ru/stok/residents/Story.java PROJECT/residents/tests/Check.java PROJECT/residents/tests/Continuity.java PROJECT/residents/tests/Examples.java PROJECT/residents/tests/V5.java
++ timeout 60s java -ea -cp controls ru.stok.residents.Check
+View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=WORK]
+View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL]
+View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL]
+View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL]
+View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]
+restore
+View[id=A.npc.01, home=house_a_01, job=MINER, target=mine_a, phase=WORK]
+View[id=A.npc.02, home=house_a_01, job=PORTER, target=warehouse_a, phase=TRAVEL]
+View[id=A.npc.03, home=house_a_01, job=MILLER, target=mill_a, phase=TRAVEL]
+View[id=A.npc.04, home=house_a_01, job=ELDER, target=hall_a, phase=TRAVEL]
+View[id=A.npc.05, home=house_a_02, job=HELPER, target=warehouse_a, phase=TRAVEL]
+A0 PASS
+A1 PASS
+Stories PASS 36 outcomes, 36 replays rejected
+year=60 day=2700 transfers=1 keyRoles=4/4
+year=60 day=3600 transfers=2 keyRoles=4/4
+year=60 day=6480 transfers=3 keyRoles=4/4
+year=60 day=8640 transfers=4 keyRoles=4/4
+year=120 day=2700 transfers=0 keyRoles=4/4
+year=120 day=3600 transfers=1 keyRoles=4/4
+year=120 day=6480 transfers=1 keyRoles=4/4
+year=120 day=8640 transfers=2 keyRoles=4/4
+A2 PASS
+E1 v2 mode=0 valid=1/256
+E1 v2 mode=1 valid=1/256
+E1 v2 mode=2 valid=1/256
+E1 v2 mode=3 valid=0/256
+n=5 bytes=932 save_us=10 restore_us=40
+n=64 bytes=43862 save_us=420 restore_us=779
+A3 PASS
+Entity lifecycle PASS
+Genealogy and trade PASS
+01 PASS before advance
+02 PASS home
+03 PASS id order
+04 PASS early arrival
+05 PASS repeat tick
+06 PASS travel
+07 PASS unknown site
+08 PASS arrival
+09 PASS stable replay
+10 PASS new id same arrival
+11 PASS direct vs restart
+12 PASS corrupt snapshot
+13 PASS unload en route
+14 PASS reload en route
+15 PASS arrival is not completion
+16 PASS unload during work
+17 PASS reload during work
+18 PASS confirmed shift
+19 PASS completed once
+20 PASS midnight
+21 PASS skip days
+22 PASS confirmed death
+23 PASS no resurrection
+24 PASS 16 houses and 64 unique beds
+25 PASS two populations
+26 PASS wrong village workplace
+27 PASS invalid parental age
+28 PASS ancestry cycle
+29 PASS asymmetric pair
+30 PASS duplicate bed
+31 PASS overflow
+32 PASS daughter born
+33 PASS daughter apprenticeship
+34 PASS carter missing
+35 PASS temporary manager
+36 PASS witness archive
+37 PASS backup evidence
+38 PASS daughter inherits
+39 PASS single transfer
+40 PASS carter returns
+41 PASS 63 after disputed reservation
+42 PASS E1 v2 place
+43 PASS reject ordinary EXIT
+44 PASS occupied approach
+45 PASS death after PLACE
+46 PASS late arrival
+47 PASS two free beds
+48 PASS 29 retains address
+49 PASS unknown cell
+50 PASS E1 v3 clear
+51 PASS E1 v4 grant
+52 PASS late clear cannot evict
+cycle n=5 bytes=985 median_us=62 p95_us=190 runs=51 warmup=10
+cycle n=64 bytes=43913 median_us=1580 p95_us=2274 runs=51 warmup=10
+++ rm -rf /tmp/tmp.CaCMoxuKF9
+EXIT 0

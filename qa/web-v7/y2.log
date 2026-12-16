@@ -1,0 +1,41 @@
+openjdk version "21.0.13.1" 2026-11-17
+OpenJDK Runtime Environment (build 21.0.13.1+2-1-deb13u1-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13.1+2-1-deb13u1-Debian, mixed mode, sharing)
+BEGIN compile-core
+OK compile-core
+BEGIN Y2-direct-0
+seed=42 shift=0 mode=direct initial=0
+PASS [stale, applied] final=1 replay=false conflict=rejected journal=equal
+OK Y2-direct-0
+BEGIN Y2-direct-319
+seed=42 shift=0 mode=direct initial=319
+PASS [stale, applied] final=320 replay=false conflict=rejected journal=equal
+OK Y2-direct-319
+BEGIN Y2-direct-320
+seed=42 shift=0 mode=direct initial=320
+PASS [stale, applied] final=320 replay=false conflict=rejected journal=equal
+OK Y2-direct-320
+BEGIN Y2-submit-0
+seed=42 shift=0 mode=submit initial=0
+PASS [applied, replay] final=1 replay=false conflict=rejected journal=equal
+OK Y2-submit-0
+BEGIN Y2-submit-319
+seed=42 shift=0 mode=submit initial=319
+PASS [replay, applied] final=320 replay=false conflict=rejected journal=equal
+OK Y2-submit-319
+BEGIN Y2-submit-320
+seed=42 shift=0 mode=submit initial=320
+PASS [replay, applied] final=320 replay=false conflict=rejected journal=equal
+OK Y2-submit-320
+BEGIN Y2-crash-0
+seed=42 shift=0 mode=crash initial=0
+PASS commit -> halt(73) final=1 replay=false conflict=rejected journal=equal
+OK Y2-crash-0
+BEGIN Y2-crash-319
+seed=42 shift=0 mode=crash initial=319
+PASS commit -> halt(73) final=320 replay=false conflict=rejected journal=equal
+OK Y2-crash-319
+BEGIN Y2-crash-320
+seed=42 shift=0 mode=crash initial=320
+PASS commit -> halt(73) final=320 replay=false conflict=rejected journal=equal
+OK Y2-crash-320

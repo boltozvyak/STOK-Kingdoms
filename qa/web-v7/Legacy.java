@@ -126,7 +126,7 @@ public final class Legacy {
             }
             mutations(dir);return;
         }
-        int failed=0;
+        int failed=0,skipped=0;
         boolean candidate=args[0].equals("new"),supported=false;
         for(int i=0;i<13;i++){
             String key=i<8?id(i):"LEG-"+List.of("CRC","short","version","duplicate","tail").get(i-8);
@@ -148,8 +148,10 @@ public final class Legacy {
                 result="FAIL";obs+=" source changed";
             }
             if(result.equals("FAIL"))failed++;
+            if(result.equals("SKIP"))skipped++;
             System.out.println("ROW,"+args[0]+","+key+","+result+",\""+obs.replace("\"","'")+"\"");
         }
+        System.out.println("Y1 "+args[0]+" PASS="+(13-failed-skipped)+" FAIL="+failed+" SKIP="+skipped);
         if(failed!=0)System.exit(1);
     }
 }
