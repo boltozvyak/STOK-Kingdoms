@@ -234,18 +234,25 @@ public class Supply {
       }
     }
     static Order reserve(Path file,String id,int qty,int price)throws IOException{
-      return apply(file,id,Phase.RESERVED,qty,price);
+      return apply(file,id,Phase.RESERVED,qty,price,false);
     }
-    static Order ship(Path file,String id)throws IOException{return apply(file,id,Phase.TRANSIT,0,0);}
+    static Order reserveExisting(Path file,String id,int qty,int price)throws IOException{
+      return apply(file,id,Phase.RESERVED,qty,price,true);
+    }
+    static Optional<Order> lookup(Path file,String id)throws IOException{
+      check(valid(id));
+      return Optional.ofNullable(read(file,true).orders.get(id));
+    }
+    static Order ship(Path file,String id)throws IOException{return apply(file,id,Phase.TRANSIT,0,0,true);}
     static Order finish(Path file,String id,boolean present)throws IOException{
-      return apply(file,id,present?Phase.DELIVERED:Phase.CANCELLED,0,0);
+      return apply(file,id,present?Phase.DELIVERED:Phase.CANCELLED,0,0,true);
     }
-    private static synchronized Order apply(Path file,String id,Phase action,int qty,int price)throws IOException{
+    private static synchronized Order apply(Path file,String id,Phase action,int qty,int price,boolean required)throws IOException{
       check(valid(id));
       Path path=file.toAbsolutePath().normalize();
       try(var channel=java.nio.channels.FileChannel.open(Path.of(path+".lock"),
           StandardOpenOption.CREATE,StandardOpenOption.WRITE);var lock=channel.lock()){
-        Book b=read(path);
+        Book b=read(path,required);
         Path tmp=prepare(path);
         if(Files.exists(path))markCommitted(path);
         Order old=b.orders.get(id), next;
@@ -262,13 +269,30 @@ public class Supply {
           next=new Order(old.qty,old.price,action);
         }
         b.orders.put(id,next);b.balances();
-        initialize(path,tmp);
+        if(!required)initialize(path,tmp);
+        else if(!Files.isRegularFile(path))throw new IOException("missing registered book");
         b.write(path,tmp);
         return next;
       }
     }
   }
   static void testBook(Path dir)throws Exception{
+    Path registered=dir.resolve("registered");
+    Book.create(registered);Book.reserveExisting(registered,"one",120,2);
+    check(Book.inspectExisting(registered).free()==30);
+    Path saved=dir.resolve("saved-book"),savedWork=dir.resolve("saved-work");
+    Files.move(registered,saved);Files.move(Book.workspace(registered),savedWork);
+    try{Book.reserveExisting(registered,"one",120,2);throw new AssertionError();}catch(NoSuchFileException expected){}
+    try{Book.ship(registered,"one");throw new AssertionError();}catch(NoSuchFileException expected){}
+    try{Book.finish(registered,"one",true);throw new AssertionError();}catch(NoSuchFileException expected){}
+    try{Book.lookup(registered,"one");throw new AssertionError();}catch(NoSuchFileException expected){}
+    check(Files.notExists(registered) && Files.notExists(Book.workspace(registered)));
+    Files.move(saved,registered);Files.move(savedWork,Book.workspace(registered));
+    byte[] before=Files.readAllBytes(registered);
+    check(Book.lookup(registered,"one").orElseThrow().phase()==Phase.RESERVED);
+    check(Book.lookup(registered,"unknown").isEmpty());
+    Book.reserveExisting(registered,"one",120,2);
+    check(Arrays.equals(before,Files.readAllBytes(registered)) && Book.inspectExisting(registered).escrow()==240);
     Path fresh=dir.resolve("fresh");
     try{Book.inspectExisting(fresh);throw new AssertionError();}catch(IOException expected){}
     Book.create(fresh);check(Book.inspectExisting(fresh).free()==150);
@@ -320,9 +344,10 @@ public class Supply {
       check(Book.inspect(file).equals(new Book.Balances(500-n,150-n,0,n,300-2*n,0,2*n)));
       for(int i=0;i<20;i++){
         Path race=dir.resolve("race"+i);
+        Book.create(race);
         var results=new ArrayList<java.util.concurrent.Future<Boolean>>();
         for(String id:List.of("x","y"))results.add(pool.submit(()->{
-          try{Book.reserve(race,id,120,2);return true;}catch(IllegalStateException e){return false;}
+          try{Book.reserveExisting(race,id,120,2);return true;}catch(IllegalStateException e){return false;}
         }));
         boolean x=results.getFirst().get();check(x!=results.getLast().get());
         check(Book.inspect(race).free()==30);
