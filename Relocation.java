@@ -62,7 +62,10 @@ public final class Relocation {
           eastWaiter=null;
           return true;
         }
-      }else if("E1".equals(e.location) && (eastWaiter!=null || (!replay && !active.containsKey(m.request))))return false;
+      }else if("E1".equals(e.location) && (!replay || eastWaiter!=null)){
+        // Only legacy journals may contain an unconfirmed exit from E1.
+        return false;
+      }
       points.put(e.location,new Point(null,p.revision+1,false));
       return true;
     }
@@ -244,7 +247,16 @@ public final class Relocation {
     check(commit(file,exit) && !commit(file,exit));
     check(open(file).point("E1").equals(new Point(b.trip,2,false)));
     check(commit(file,place) && !commit(file,exit) && !commit(file,arrival));
-    check(commit(file,new Event(Action.EXIT,b,"E1",2)));
+    byte[] occupied=Files.readAllBytes(file);
+    Event unchecked=new Event(Action.EXIT,b,"E1",2);
+    check(!commit(file,unchecked));
+    for(int z=184;z>=181;z--)
+      check(!commit(file,new Event(Action.EAST_EXIT,b,"E1",2,new Cell(630,80,z),"")));
+    check(Arrays.equals(occupied,Files.readAllBytes(file)));
+    Event confirmedExit=new Event(Action.EAST_EXIT,b,"E1",2,exit.confirmed,"");
+    check(commit(file,confirmedExit) && !commit(file,confirmedExit));
+    check(open(file).point("E1").equals(new Point(null,3,false)));
+    check(open(file).apply(new Event(Action.EXIT,third,"E2",1)));
     try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)){
       var first=pool.submit(()->commit(file,arrival));
       var second=pool.submit(()->commit(file,arrival));
@@ -255,7 +267,7 @@ public final class Relocation {
     Path bad=file.resolveSibling("bad");
     Files.write(bad,Arrays.copyOf(complete,complete.length-1));
     try{commit(bad,arrival);throw new AssertionError();}catch(IOException expected){}
-    check(!state.apply(arrival) && state.apply(new Event(Action.EXIT,b,"E1",2)));
+    check(!state.apply(arrival) && !state.apply(unchecked) && state.apply(confirmedExit));
     check(!state.apply(new Event(Action.ARRIVE,new Move(b.request,a.trip,b.npc,b.from,target),target,0)));
     check(!state.apply(new Event(Action.ARRIVE,b,"E1",0)));
     check(state.apply(arrival) && !state.apply(arrival));
