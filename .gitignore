@@ -24,3 +24,10 @@ hs_err_pid*
 replay_pid*
 
 *.save*
+
+.gradle/
+build/
+run/
+.idea/
+*.iml
+!gradle/wrapper/gradle-wrapper.jar

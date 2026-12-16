@@ -1,0 +1,53 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.150'
+}
+
+group = 'ru.stok'
+version = mod_version
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+sourceSets.main.java.srcDir('residents/src/main/java')
+
+neoForge {
+    version = project.neo_version
+    runs {
+        server {
+            server()
+            programArgument '--nogui'
+            gameDirectory = file('run/server')
+        }
+        gameTestServer {
+            type = 'gameTestServer'
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'stokkingdoms'
+            gameDirectory = file('run/gametest')
+        }
+    }
+    mods {
+        stokkingdoms { sourceSet sourceSets.main }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+processResources {
+    inputs.property 'version', project.version
+    inputs.property 'neo', project.neo_version
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand(version: project.version, neo: project.neo_version)
+    }
+}
+
+repositories { mavenCentral() }
+dependencies {
+    testImplementation platform('org.junit:junit-bom:5.12.2')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+test {
+    useJUnitPlatform()
+    workingDir = layout.buildDirectory.dir('test-work').get().asFile
+    systemProperty 'java.io.tmpdir', workingDir.absolutePath
+    doFirst { workingDir.mkdirs() }
+    testLogging { events 'failed', 'skipped', 'passed' }
+}
