@@ -118,6 +118,18 @@ public final class Warehouse {
     if(added>0)copy.save(file);
     return added;
   }
+  private static String shiftDigest(long seed,String original,List<String> oreOrder){
+    try{
+      var digest=java.security.MessageDigest.getInstance("SHA-256");
+      digest.update(original.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      // Valid material IDs contain no zero bytes. Separate every ordered draw.
+      for(String item:oreOrder){
+        digest.update((byte)0);
+        digest.update(item.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      }
+      return seed+"|v2|"+Base64.getUrlEncoder().withoutPadding().encodeToString(digest.digest());
+    }catch(java.security.NoSuchAlgorithmException e){throw new AssertionError(e);}
+  }
   private boolean acceptShift(String mine,long seed,long shift,String signature,Map<String,Integer> goods,List<String> oreOrder){
     require(mine!=null && mine.matches("[a-z0-9_]{1,48}") && shift>=0 && shift<Long.MAX_VALUE);
     require(signature!=null && !signature.isBlank());
@@ -147,7 +159,10 @@ public final class Warehouse {
       int slots=oreOrder.isEmpty()?0:Math.min(room(oreOrder.getFirst()),oreOrder.size());
       for(int i=0;i<slots;i++)acceptedGoods.merge(oreOrder.get(i),1,Integer::sum);
     }
-    if(!recordTransfer(id,Action.SHIFT,signature,1))return false;
+    Transfer prior=journal.get(id);
+    // Earlier journals have counts only. Do not invent an order for those entries.
+    if(prior!=null && prior.equals(new Transfer(Action.SHIFT,signature,1)))return false;
+    if(!recordTransfer(id,Action.SHIFT,shiftDigest(seed,signature,oreOrder),1))return false;
     for(var e:acceptedGoods.entrySet()){
       require(rules.containsKey(e.getKey()) && e.getValue()>=0);
       int accepted=Math.min(e.getValue(),room(e.getKey()));
