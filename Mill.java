@@ -458,7 +458,13 @@ public class Mill {
     boolean old=migrate && !"7".equals(get("version"));
     if(old){
       if(get("instance")!=null)throw new IOException("mixed instance format");
-      put("instance",UUID.randomUUID());needsRegistration=true;
+      // Legacy saves lack an instance ID. The canonical slot, not the file
+      // contents or timestamps, identifies this migration across restores.
+      String slot=path.toRealPath().toString();
+      if(File.separatorChar==92)slot=slot.toLowerCase(Locale.ROOT);
+      put("instance",UUID.nameUUIDFromBytes(("STOK/legacy-slot/v1/"+slot)
+          .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+      needsRegistration=true;
     }
     try{
       String id=s.getProperty("instance","");
@@ -758,9 +764,23 @@ public class Mill {
     var old=new Mill(dir.resolve("legacy-v6"),(Properties)open(one).s.clone());
     old.put("version",6);old.s.remove("instance");old.s.remove("p1.claimInstance");
     old.writeLocked();
+    byte[] v6=Files.readAllBytes(old.path);
     ClaimKey migrated=register(old.path,"p1");
     require(register(old.path,"p1").equals(migrated) && open(old.path).num("version")==7);
     require(claim(old.path,migrated,Channel.BOOK).amount==25 && open(old.path).num("p1")==115);
+    Path legacyHistory=dir.resolve("legacy-history");
+    RewardHistory.create(legacyHistory);
+    require(RewardHistory.collect(legacyHistory,old.path,migrated));
+    byte[] recorded=Files.readAllBytes(legacyHistory);
+    Files.write(old.path,v6);
+    ClaimKey same=register(dir.resolve(".").resolve(old.path.getFileName()),"p1");
+    require(same.equals(migrated) && !RewardHistory.collect(legacyHistory,old.path,same));
+    require(Arrays.equals(recorded,Files.readAllBytes(legacyHistory)));
+    require(RewardHistory.read(legacyHistory).size()==1 && RewardHistory.read(legacyHistory).earned("p1")==25);
+    Path independent=Files.write(dir.resolve("legacy-other"),v6);
+    ClaimKey another=register(independent,"p1");
+    require(!another.equals(same) && RewardHistory.collect(legacyHistory,independent,another));
+    require(RewardHistory.read(legacyHistory).size()==2 && RewardHistory.read(legacyHistory).earned("p1")==50);
   }
   static void testAward(Path file,String player,String id,int rev)throws IOException{
     byte[] original=Files.readAllBytes(file);

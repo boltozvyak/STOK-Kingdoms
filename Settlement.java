@@ -98,6 +98,19 @@ public final class Settlement {
       check(Warehouse.open(limited).snapshot().available().equals(expected));
       check(!mine(limited,"mine",77,level,0,false));
     }
+    Path lastSlot=dir.resolve("last-slot");create(lastSlot,320,1);
+    byte[] untouched=Files.readAllBytes(lastSlot);
+    var pair=Map.of(COMMON,1,DIAMOND,1);
+    for(var invalid:List.of(List.<String>of(),List.of(COMMON),List.of(COMMON,COMMON),List.of(COMMON,DIAMOND,RARE))){
+      try{
+        Warehouse.receiveShifts(lastSlot,"test",77,0,List.of(new Warehouse.Output("pair",pair,invalid)));
+        throw new AssertionError();
+      }catch(IllegalArgumentException expected){}
+      check(Arrays.equals(untouched,Files.readAllBytes(lastSlot)));
+    }
+    check(Warehouse.receiveShifts(lastSlot,"test",77,0,List.of(
+        new Warehouse.Output("pair",pair,List.of(COMMON,DIAMOND))))==1);
+    check(Warehouse.open(lastSlot).snapshot().available().equals(Map.of(STONE,320,COMMON,1)));
     Path whole=dir.resolve("whole"),split=dir.resolve("split");
     create(whole,0,Integer.MAX_VALUE);create(split,0,Integer.MAX_VALUE);
     check(catchUp(whole,"mine",77,level,0,1008,false)==1008);

@@ -127,22 +127,27 @@ public final class Warehouse {
       Transfer previous=journal.get(prefix+(shift-1));
       require(previous!=null && previous.action==Action.SHIFT && previous.item.startsWith(seed+"|"));
     }
-    if(!recordTransfer(id,Action.SHIFT,signature,1))return false;
     var acceptedGoods=new TreeMap<>(goods);
-    if(!oreOrder.isEmpty()){
+    {
       // The remaining ore slots go to the earliest actual draws, without another roll.
       var counts=new HashMap<String,Integer>();
       for(String item:oreOrder){
         require(rules.containsKey(item) && rules.get(item).group==Group.ORE);
         counts.merge(item,1,Integer::sum);
       }
+      for(var e:goods.entrySet()){
+        Rule rule=rules.get(e.getKey());
+        require(rule!=null && e.getValue()>=0);
+        if(rule.group==Group.ORE)require(e.getValue().equals(counts.getOrDefault(e.getKey(),0)));
+      }
       for(var e:counts.entrySet()){
         require(e.getValue().equals(goods.get(e.getKey())));
         acceptedGoods.put(e.getKey(),0);
       }
-      int slots=Math.min(room(oreOrder.getFirst()),oreOrder.size());
+      int slots=oreOrder.isEmpty()?0:Math.min(room(oreOrder.getFirst()),oreOrder.size());
       for(int i=0;i<slots;i++)acceptedGoods.merge(oreOrder.get(i),1,Integer::sum);
     }
+    if(!recordTransfer(id,Action.SHIFT,signature,1))return false;
     for(var e:acceptedGoods.entrySet()){
       require(rules.containsKey(e.getKey()) && e.getValue()>=0);
       int accepted=Math.min(e.getValue(),room(e.getKey()));
