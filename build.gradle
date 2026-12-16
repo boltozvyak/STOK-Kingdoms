@@ -6,7 +6,10 @@ plugins {
 group = 'ru.stok'
 version = mod_version
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
-sourceSets.main.java.srcDir('residents/src/main/java')
+// The implementation supplied by ANTON can replace the small five-person model.
+def residentRoot = file('residents/src/main/java/ru/stok/residents/Residents.java').exists() ?
+        'residents/src/main/java' : 'fallback-residents/src/main/java'
+sourceSets.main.java.srcDir(residentRoot)
 
 neoForge {
     version = project.neo_version

@@ -1,0 +1,28 @@
+JDK 21 / Gradle 9.2.1 / NeoForge 21.1.265 / Minecraft 1.21.1
+javac -encoding UTF-8 + java -ea in standalone directory
+PASS
+PASS production levels=12 bins=1200000 shifts=1008
+PASS relocation cancellation, point handoff and one arrival
+PASS settlement shifts, quotas, replay and construction pause
+PASS W01 W06 W07 W32 W41 W42 W43 W44 Book
+PASS warehouse quotas, quarantine, replay, concurrent deliveries
+PASS balance=1, replay ignored, changed quantity rejected, receipts=2
+gradlew.bat clean build
+CoreRegressionTest > warehouse() PASSED
+CoreRegressionTest > relocation() PASSED
+CoreRegressionTest > supply() PASSED
+CoreRegressionTest > duplicateShift() PASSED
+CoreRegressionTest > mill() PASSED
+CoreRegressionTest > settlement() PASSED
+CoreRegressionTest > production() PASSED
+BUILD SUCCESSFUL in 1m 40s
+gradlew.bat test --tests '*LayoutTest' --tests '*ResidentsContractTest'
+LayoutTest > noTeleportThroughWall() PASSED
+LayoutTest > allEntrancesAndTargetsAccessible() PASSED
+ResidentsContractTest > scheduleAndRestore() PASSED
+ResidentsContractTest > rejectBrokenData() PASSED
+ResidentsContractTest > unloadedIsAliveButCannotWork() PASSED
+BUILD SUCCESSFUL in 5s
+Dedicated server (first build, registration only)
+STOK Kingdoms — Живые королевства 0.1.0 (stokkingdoms)
+[16:01:18] [main/INFO] [minecraft/Main]: You need to agree to the EULA in order to run the server. Go to eula.txt for more info.
