@@ -1,0 +1,14 @@
+openjdk version "21.0.13.1" 2026-11-17
+OpenJDK Runtime Environment (build 21.0.13.1+2-1-deb13u1-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13.1+2-1-deb13u1-Debian, mixed mode, sharing)
+PASS W78 two JVMs ABSENT -> CONFIRMED / CONFLICT, halt=73, stock=319, receipts=1
+PASS W79 direct pairs=40 {APPLIED=40, REPLAY=3, STALE=37}
+PASS W79 submit pairs=40 {APPLIED=40, REPLAY=40}
+PASS W80 full + replay, gap, seed, quantity, composition, SHIFT status INVALID, corrupt file IO
+PASS W81 catchUp 1009 rejected; 1008+1 == 503+506; overlap=0
+PASS W82 E1 cancel -> handoff, EXIT blocked, Z184..181 blocked, Z180 accepted, arrival once
+PASS W83 old active EXIT replayed, original bytes stable, journal extended once
+PASS W84 NPC -> BOOK one reward +25, history stable, damaged save rejected
+PASS W85 checker: translation, order, bad offset, duplicate, capacity
+SKIP W85 external layout: set WEB_LAYOUT
+SKIP W86 Residents.java missing
