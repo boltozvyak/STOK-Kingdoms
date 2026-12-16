@@ -108,13 +108,32 @@ public class Mill {
   final Path path;
   List<Edge> edges;
   Chain chain;
-  synchronized Optional<String> journal(String country){
-    return chain.visible(country)?Optional.of(get("log")):Optional.empty();
+  private static boolean participant(String id){
+    return "p1".equals(id) || "p2".equals(id);
   }
+  private boolean audience(String country){
+    return country!=null && chain.visible(country) &&
+        (country.equals(get("p1.side")) || country.equals(get("p2.side")));
+  }
+  synchronized Optional<String> journal(String country){
+    return audience(country)?Optional.of(get("log")):Optional.empty();
+  }
+  // Internal lookup. An adapter must supply the authenticated viewer to the overload below.
   synchronized Optional<String> achievement(String country,String player){
-    if(!chain.visible(country) || !Set.of("p1","p2").contains(player)
-        || !Objects.equals(country,get(player+".side")))return Optional.empty();
+    if(!participant(player) || !audience(country)
+        || !country.equals(get(player+".side")))return Optional.empty();
     return Optional.ofNullable(get("reward."+chain.id+"."+player)).map(id->chain.id);
+  }
+  synchronized Optional<String> achievement(String country,String viewer,String target){
+    if(!participant(viewer) || !viewer.equals(target))return Optional.empty();
+    return achievement(country,target);
+  }
+  // Only the public outcome label, never evidence, wallet data or private history.
+  synchronized Optional<String> rumor(String viewer){
+    if(!participant(viewer) || !audience(get(viewer+".side")) || !"end".equals(get("node")))
+      return Optional.empty();
+    return edges.stream().filter(e->"end".equals(e.to) && e.effect.equals(get("decision")))
+        .map(Edge::log).findFirst();
   }
   void loadChain(Path source)throws IOException{
     chain=header(source,get("scenario"));
@@ -494,6 +513,7 @@ public class Mill {
     if(test){
       var crossing=new Mill(dir.resolve("crossing.save"),7,Path.of("data/crossing.txt"));
       denied(()->crossing.sign("B"));crossing.prepare();
+      require(crossing.rumor("p1").isEmpty());
       crossing.act("inspect","p1","inspect",0);
       for(String player:List.of("p1","p2"))crossing.vote(player,"A","peace");
       crossing.act("resolve","p1","peace",1);
@@ -503,6 +523,18 @@ public class Mill {
       require(local.achievement("A","p1").orElseThrow().equals("crossing")
           && local.achievement("B","p1").isEmpty() && local.achievement("A","p2").isEmpty()
           && local.get("reward.mill.p1")==null && local.num("p1")==115);
+      for(String country:new String[]{"A","B","C","a","",null}){
+        for(String player:new String[]{"p3","",null}){
+          require(local.achievement(country,player).isEmpty());
+          require(local.achievement(country,player,"p1").isEmpty());
+          require(local.achievement(country,"p1",player).isEmpty());
+          require(local.rumor(player).isEmpty());
+        }
+        require(local.achievement(country,"p2","p1").isEmpty());
+        require(local.achievement(country,"p1","p1").isPresent()=="A".equals(country));
+      }
+      require(local.rumor("p1").orElseThrow().equals(local.edges.getLast().log));
+      require(local.rumor("p2").equals(local.rumor("p1")));
       local.put("reward.mill.p1","paid");
       try{local.save();throw new AssertionError();}catch(IOException expected){}
       var assessedPath=dir.resolve("assessed");
@@ -753,6 +785,13 @@ public class Mill {
       var recovered=open(rival.path);
       denied(()->recovered.act("fee2","p2","claim",4));
       require(recovered.num("p2")==rival.num("p2"));
+      require(recovered.journal(null).isEmpty() && recovered.journal("C").isEmpty());
+      require(recovered.journal("A").isPresent() && recovered.journal("B").isPresent());
+      require(recovered.achievement("B","p2","p2").orElseThrow().equals("mill"));
+      require(recovered.achievement("A","p2","p2").isEmpty());
+      require(recovered.achievement("B","p1","p2").isEmpty());
+      require(recovered.rumor("p2").orElseThrow().equals(recovered.edges.stream()
+          .filter(e->e.effect.equals("battle")).findFirst().orElseThrow().log));
       String good=Files.readString(script);
       try{
         parse(script,good.replace("start|always","start|evidence"));
