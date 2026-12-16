@@ -27,16 +27,46 @@ public class Mill {
         edges.add(new Edge(a[0],a[1],a[2],a[3],Integer.parseInt(a[4]),a[5],a[6],a[7],a[8]));
       }catch(RuntimeException ex){throw new IOException(file+" node "+a[0],ex);}
     }
-    var reachable=new HashSet<>(Set.of("start"));
-    var exit=new HashSet<>(Set.of("end"));
-    for(int i=0;i<=edges.size();i++) for(var e:edges){
-      if(reachable.contains(e.from)) reachable.add(e.to);
-      if(exit.contains(e.to)) exit.add(e.from);
+    record State(String node,boolean evidence){}
+    var outgoing=new HashMap<String,List<Edge>>();
+    for(var e:edges) outgoing.computeIfAbsent(e.from,k->new ArrayList<>()).add(e);
+    var previous=new HashMap<State,List<State>>();
+    var reachable=new LinkedHashSet<State>();
+    var pending=new ArrayDeque<State>();
+    var start=new State("start",false);
+    reachable.add(start);
+    pending.add(start);
+    while(!pending.isEmpty()){
+      State here=pending.remove();
+      for(var e:outgoing.getOrDefault(here.node,List.of())){
+        if(!enabled(e,here.evidence)) continue;
+        var next=new State(e.to,here.evidence || e.effect.equals("inspect"));
+        previous.computeIfAbsent(next,k->new ArrayList<>()).add(here);
+        if(reachable.add(next)) pending.add(next);
+      }
     }
-    for(var e:edges) if(!reachable.contains(e.from)||!exit.contains(e.to))
-      throw new IOException(file+" node "+e.from+" -> "+e.to);
-    if(!exit.contains("start")) throw new IOException(file+" start");
+    // A route out of a node with evidence cannot rescue the same node without it.
+    var viable=new HashSet<State>();
+    for(var state:reachable) if(state.node.equals("end")){
+      viable.add(state);
+      pending.add(state);
+    }
+    while(!pending.isEmpty()){
+      for(var parent:previous.getOrDefault(pending.remove(),List.of()))
+        if(viable.add(parent)) pending.add(parent);
+    }
+    for(var state:reachable) if(!viable.contains(state))
+      throw new IOException(file+" node "+state.node+" evidence="+state.evidence+" cannot reach end");
+    for(var e:edges){
+      if(!reachable.contains(new State(e.from,true)) && !reachable.contains(new State(e.from,false)))
+        throw new IOException(file+" node "+e.from+" unreachable");
+      if(!e.to.equals("end") && !outgoing.containsKey(e.to))
+        throw new IOException(file+" node "+e.from+" -> "+e.to);
+    }
     return edges;
+  }
+  static boolean enabled(Edge edge,boolean evidence){
+    return edge.condition.equals("always") || evidence;
   }
   Properties s=new Properties();
   final Path path;
@@ -131,7 +161,7 @@ public class Mill {
     }else{
       var e=edges.stream().filter(t->t.from.equals(get("node")) && t.effect.equals(effect))
         .findFirst().orElseThrow(IllegalArgumentException::new);
-      require(e.condition.equals("always") || get("evidence")!=null);
+      require(enabled(e,get("evidence")!=null));
       String payer=e.to.equals("end")?get("payer"):p;
       int cost=e.cost;
       if(e.to.equals("end")){
@@ -283,6 +313,16 @@ public class Mill {
       denied(()->recovered.act("fee2","p2","claim",4));
       require(recovered.num("p2")==rival.num("p2"));
       String good=Files.readString(script);
+      try{
+        parse(script,good.replace("start|always","start|evidence"));
+        throw new AssertionError("inspect requires its own evidence");
+      }catch(IOException ex){require(ex.getMessage().contains("node start"));}
+      parse(script,good.stripTrailing()+"\nproof|evidence|x|y|0|inspect|proof|-|x\n");
+      // Both versions of proof are reachable. Only one can finish.
+      try{
+        parse(script,good.stripTrailing()+"\nstart|always|x|y|0|hide|proof|-|x\n");
+        throw new AssertionError("dead end without evidence");
+      }catch(IOException ex){require(ex.getMessage().contains("node proof"));}
       for(String bad:List.of(good+good.lines().skip(1).findFirst().orElseThrow()+"\n",
         good.replace("|10|","|-1|"),good.replace("|inspect|","|unknown|"),
         good.replace("|proof|","|missing|"),good.replace("|end|","|talk|"),
