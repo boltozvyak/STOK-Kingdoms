@@ -36,9 +36,18 @@ public class Mill {
   static List<Edge> read(Path file) throws IOException {
     return parse(file,Files.readString(file));
   }
+  record Chain(String id,String scope){
+    boolean visible(String country){return scope.equals("local") || scope.equals("country:"+country);}
+  }
+  static Chain header(Path file,String source)throws IOException{
+    var parts=source.lines().findFirst().orElse("").split("[|]",-1);
+    if(parts.length!=3 || !parts[0].equals("1") || !parts[1].matches("[a-z][a-z0-9_]{0,47}")
+        || !parts[2].matches("local|country:[A-Z][A-Z0-9_]*"))throw new IOException(file+" header");
+    return new Chain(parts[1],parts[2]);
+  }
   static List<Edge> parse(Path file,String source)throws IOException{
     var lines=new ArrayList<>(source.lines().toList());
-    if(lines.isEmpty() || !lines.removeFirst().equals("1|mill|local")) throw new IOException(file+" header");
+    Chain definition=header(file,source);lines.removeFirst();
     var edges=new ArrayList<Edge>();
     var ids=new HashSet<String>();
     for(String line:lines){
@@ -46,7 +55,7 @@ public class Mill {
       try{
         if(a.length!=9 || !ids.add(a[0]+":"+a[5]) || !Set.of("always","evidence").contains(a[1])
           || !Set.of("inspect","publish","hide","peace","battle","retreat").contains(a[5])
-          || !(a[6].equals("end")?"mill":"-").equals(a[7])
+          || !(a[6].equals("end")?definition.id:"-").equals(a[7])
           || Integer.parseInt(a[4])<0 || a[0].equals("end")) throw new IllegalArgumentException();
         boolean resolution=Set.of("peace","battle","retreat").contains(a[5]);
         if(resolution!=a[6].equals("end") || resolution!=a[0].equals("talk"))
@@ -98,12 +107,29 @@ public class Mill {
   Properties s=new Properties();
   final Path path;
   List<Edge> edges;
+  Chain chain;
+  synchronized Optional<String> journal(String country){
+    return chain.visible(country)?Optional.of(get("log")):Optional.empty();
+  }
+  synchronized Optional<String> achievement(String country,String player){
+    if(!chain.visible(country) || !Set.of("p1","p2").contains(player)
+        || !Objects.equals(country,get(player+".side")))return Optional.empty();
+    return Optional.ofNullable(get("reward."+chain.id+"."+player)).map(id->chain.id);
+  }
+  void loadChain(Path source)throws IOException{
+    chain=header(source,get("scenario"));
+    if(!chain.visible(get("p1.side")) || (get("p2.side")!=null && !chain.visible(get("p2.side"))))
+      throw new IOException("participant outside scenario scope");
+    edges=parse(source,get("scenario"));
+  }
   Mill(Path path,Properties state){this.path=path;this.s=state;}
   int cfg(String k){return num("cfg."+k);}
   Mill(Path path,long seed) throws IOException {
+    this(path,seed,script);
+  }
+  Mill(Path path,long seed,Path source)throws IOException{
     this(path,new Properties());
-    put("scenario",Files.readString(script));
-    edges=parse(script,get("scenario"));
+    put("scenario",Files.readString(source));
     for(String k: rules.stringPropertyNames()) put("cfg."+k,rules.getProperty(k));
     var r=new Random(seed);
     put("truth",r.nextInt(2)); put("modifier",r.nextInt(21)-10);
@@ -118,13 +144,14 @@ public class Mill {
       put(p,cfg("cash")); if(p.equals("p1"))put(p+".side","A"); put(p+".respect",6); put(p+".work",0); put(p+".influence",0);
     }
     put("p1.role","subject"); put("p2.role","mercenary");
+    loadChain(source);
   }
   void put(String k,Object v){s.setProperty(k,v.toString());}
   String get(String k){return s.getProperty(k);}
   int num(String k){return Integer.parseInt(get(k));}
   static void require(boolean ok){if(!ok)throw new IllegalArgumentException();}
   synchronized void sign(String side){
-    require("start".equals(get("node")) && get("p2.side")==null && Set.of("A","B").contains(side));
+    require("start".equals(get("node")) && get("p2.side")==null && Set.of("A","B").contains(side) && chain.visible(side));
     put("p2.side",side);
   }
   synchronized void contribute(String player,String task){
@@ -293,6 +320,9 @@ public class Mill {
     }catch(NumberFormatException e){throw new IOException("invalid revision",e);}
   }
   void validateClaims(boolean migrate)throws IOException{
+    for(String key:s.stringPropertyNames())
+      if(key.startsWith("reward.") && !key.equals("reward."+chain.id+".p1") &&
+          !key.equals("reward."+chain.id+".p2"))throw new IOException("foreign reward");
     int current=revision(get("rev"));
     Set<Integer> claims=new HashSet<>();
     boolean legacy=migrate && !"4".equals(get("version"));
@@ -310,9 +340,10 @@ public class Mill {
         if(legacy)put(slot,payment);
         else if(!payment.equals(get(slot)))throw new IOException("claim order");
       }
-      String receipt=get("reward.mill."+p);
+      String receiptKey="reward."+chain.id+"."+p;
+      String receipt=get(receiptKey);
       if(payment!=null && receipt==null && legacy){
-        receipt=payment;put("reward.mill."+p,payment);
+        receipt=payment;put(receiptKey,payment);
       }
       if(!Objects.equals(receipt,payment) || (payment==null)!=(get(p+".paid")==null)
           || (payment!=null && (!"end".equals(get("node")) || !"true".equals(get(p+".paid")))))
@@ -408,6 +439,9 @@ public class Mill {
     }catch(NumberFormatException e){throw new IOException("invalid peace amount",e);}
   }
   synchronized void save() throws IOException {
+    if(chain==null)loadChain(script);
+    if(!chain.equals(header(script,get("scenario"))) || !chain.visible(get("p1.side"))
+        || (get("p2.side")!=null && !chain.visible(get("p2.side"))))throw new IOException("chain mismatch");
     validateClaims(false);
     validatePeace();
     synchronized(Mill.class){
@@ -439,7 +473,7 @@ public class Mill {
       w.s.load(new ByteArrayInputStream(bytes));
       if(!Set.of("2","3","4").contains(w.s.getProperty("version",""))) throw new IOException("version");
       if(w.get("scenario")==null)throw new IOException("legacy snapshot requires migration");
-      w.edges=parse(script,w.get("scenario"));
+      w.loadChain(script);
       String expectedPayer=payer(w.get("p1.vote"),w.get("p2.vote"));
       if(w.get("payer")==null)w.put("payer",expectedPayer);
       if(!expectedPayer.equals(w.get("payer")))throw new IOException("payer");
@@ -458,6 +492,19 @@ public class Mill {
     boolean test=args.length>0;
     Path dir=Files.createTempDirectory("mill");
     if(test){
+      var crossing=new Mill(dir.resolve("crossing.save"),7,Path.of("data/crossing.txt"));
+      denied(()->crossing.sign("B"));crossing.prepare();
+      crossing.act("inspect","p1","inspect",0);
+      for(String player:List.of("p1","p2"))crossing.vote(player,"A","peace");
+      crossing.act("resolve","p1","peace",1);
+      crossing.act("paid","p1","claim",2);crossing.save();
+      var local=open(crossing.path);local.act("paid","p1","claim",2);
+      require(local.journal("A").orElseThrow().length()>0 && local.journal("B").isEmpty());
+      require(local.achievement("A","p1").orElseThrow().equals("crossing")
+          && local.achievement("B","p1").isEmpty() && local.achievement("A","p2").isEmpty()
+          && local.get("reward.mill.p1")==null && local.num("p1")==115);
+      local.put("reward.mill.p1","paid");
+      try{local.save();throw new AssertionError();}catch(IOException expected){}
       var assessedPath=dir.resolve("assessed");
       var m1=new Mill(assessedPath,4096);m1.prepare();
       denied(()->m1.assessLoss("proof",5,8));
