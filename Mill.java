@@ -139,12 +139,16 @@ public class Mill {
     put(p+".vote",choice);put("payer",who);put(p+".held",cfg("deposit"));
   }
   synchronized void act(String id,String p,String effect,int rev){
+    resolve(id,p,effect,rev,false);
+  }
+  synchronized void resolve(String id,String p,String effect,int rev,boolean defer){
+    require(!defer || effect.equals("peace"));
     require(Set.of("p1","p2").contains(p) && get(p+".side")!=null && !id.isBlank());
-    String signature=p+"/"+effect+"/"+rev;
+    String signature=p+"/"+effect+"/"+rev+(defer?"/defer":"");
     if(get("op."+id)!=null){require(signature.equals(get("op."+id)));return;}
     require(rev==num("rev") && rev<Integer.MAX_VALUE);
     if(effect.equals("claim")){
-      require("end".equals(get("node")) && get(p+".paid")==null && cfg("reward")>=0);
+      require((get("peace.event")==null || (num("peace.due")==0 && num("cartsReturned")==3)) && "end".equals(get("node")) && get(p+".paid")==null && cfg("reward")>=0);
       require(get(p+".side")!=null && num(p+".work")>=cfg("work"));
       boolean subject="subject".equals(get(p+".role"));
       int fee=subject?0:cfg("fee");
@@ -181,7 +185,13 @@ public class Mill {
         }
         if(effect.equals("battle")) put("owner","A");
         put("resolution",effect);
-        if(effect.equals("peace")) put("cartsReturned",3);
+        if(effect.equals("peace")){
+          put("peace.event",id);put("peace.payer",payer);
+          put("peace.total",cost);put("peace.due",defer?cost:0);
+          put("peace.received",defer?0:cost);
+          put("cartsReturned",defer?0:3);
+          if(defer)cost=0;
+        }
       }else require(num(p)>=cost);
       put(payer,num(payer)-cost);
       if(effect.equals("publish")||effect.equals("hide"))put("disclosure",effect);
@@ -190,8 +200,37 @@ public class Mill {
     }
     put("op."+id,signature); put("rev",rev+1);
   }
+  synchronized void settle(String event,String id,String player,int amount,boolean carts){
+    require(event.equals(get("peace.event")) && player.equals(get("peace.payer")) && !id.isBlank());
+    String signature="settle/"+player+"/"+amount+"/"+carts;
+    if(get("op."+id)!=null){require(signature.equals(get("op."+id)));return;}
+    int due=num("peace.due"),rev=num("rev");
+    require(rev<Integer.MAX_VALUE && (carts ? amount==0 && num("cartsReturned")==0 :
+        amount>0 && amount<=due && amount<=num(player)));
+    int received=Math.addExact(num("peace.received"),amount);
+    if(carts)put("cartsReturned",3);
+    put(player,num(player)-amount);put("peace.due",due-amount);put("peace.received",received);
+    put("op."+id,signature);put("rev",rev+1);
+  }
   byte[] baseline;
+  private void validatePeace() throws IOException {
+    if(get("peace.event")==null){
+      if(s.stringPropertyNames().stream().anyMatch(k->k.startsWith("peace.")))
+        throw new IOException("missing peace event");
+      return;
+    }
+    try{
+      int due=num("peace.due"),received=num("peace.received"),carts=num("cartsReturned");
+      if(!"peace".equals(get("resolution")) || !"end".equals(get("node")) ||
+          !get("payer").equals(get("peace.payer")) || get("op."+get("peace.event"))==null ||
+          due<0 || received<0 || (long)due+received!=num("peace.total") ||
+          (carts!=0 && carts!=3) || ((due>0 || carts==0) &&
+          (get("p1.paid")!=null || get("p2.paid")!=null)))
+        throw new IOException("invalid peace balance");
+    }catch(NumberFormatException e){throw new IOException("invalid peace amount",e);}
+  }
   synchronized void save() throws IOException {
+    validatePeace();
     synchronized(Mill.class){
       try(var channel=java.nio.channels.FileChannel.open(Path.of(path+".lock"),
           StandardOpenOption.CREATE,StandardOpenOption.WRITE);var lock=channel.lock()){
@@ -226,6 +265,7 @@ public class Mill {
       if(w.get("payer")==null)w.put("payer",expectedPayer);
       if(!expectedPayer.equals(w.get("payer")))throw new IOException("payer");
     }
+    w.validatePeace();
     return w;
   }
   static void denied(Runnable r){
@@ -235,6 +275,38 @@ public class Mill {
     try(var in=Files.newInputStream(Path.of("data/rules.properties"))){rules.load(in);}
     boolean test=args.length>0;
     Path dir=Files.createTempDirectory("mill");
+    if(test){
+      var path=dir.resolve("deferred");
+      var a=new Mill(path,4096);a.prepare();
+      a.act("1","p1","inspect",0);a.act("2","p2","publish",1);
+      a.vote("p1","A","peace");a.vote("p2","A","peace");
+      a.resolve("deal","p1","peace",2,true);
+      require(a.num("cartsReturned")==0 && a.num("p1")==90);
+      denied(()->a.act("early","p1","claim",3));
+      a.settle("deal","carts","p1",0,true);
+      for(int n:List.of(0,-1,11))denied(()->a.settle("deal","bad","p1",n,false));
+      a.settle("deal","part","p1",4,false);a.save();
+      var b=open(path);
+      b.settle("deal","part","p1",4,false);
+      denied(()->b.settle("deal","part","p1",5,false));
+      denied(()->b.settle("deal","last","p2",6,false));
+      denied(()->b.settle("other","last","p1",6,false));
+      b.put("peace.due",7);
+      try{b.save();throw new AssertionError();}catch(IOException expected){}
+      b.put("peace.due",6);
+      b.put("p1",5);denied(()->b.settle("deal","last","p1",6,false));b.put("p1",86);
+      try(var pool=Executors.newFixedThreadPool(2)){
+        var results=new ArrayList<Future<Boolean>>();
+        for(String id:List.of("x","y"))results.add(pool.submit(()->{
+          try{b.settle("deal",id,"p1",6,false);return true;}catch(IllegalArgumentException e){return false;}
+        }));
+        require(results.get(0).get() != results.get(1).get());
+      }
+      b.save();var c=open(path);
+      require(c.num("peace.received")==10 && c.num("peace.due")==0 && c.num("p1")==80);
+      c.act("claim","p1","claim",6);c.save();
+      var d=open(path);denied(()->d.act("again","p1","claim",7));
+    }
     for(String outcome:List.of("peace","retreat","battle")){
       var file=dir.resolve(outcome+".save");
       var w=new Mill(file,outcome.equals("peace")?4096:1);
