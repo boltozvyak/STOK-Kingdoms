@@ -39,10 +39,11 @@ public class Supply {
     invariant();site.audit();
     var buffer=new ByteArrayOutputStream();
     try(var d=new DataOutputStream(buffer)){
-      d.writeInt(2); d.writeUTF(phase.name());
+      d.writeInt(3); d.writeUTF(phase.name());
       for(int n:new int[]{seller,buyer,cash,escrow,revenue,cargo,reserved,
           site.stock,site.staged,site.returns,site.built,site.mined,site.sold})d.writeInt(n);
       d.writeBoolean(site.cancelled);
+      d.writeInt(checksum(buffer.toByteArray(),buffer.size()));
     }
     byte[] next=buffer.toByteArray();
     synchronized(Supply.class){
@@ -58,23 +59,34 @@ public class Supply {
       }
     }
   }
+  private static int checksum(byte[] data,int length){
+    var crc=new java.util.zip.CRC32C();
+    crc.update(data,0,length);
+    return (int)crc.getValue();
+  }
   static Supply open(Path path)throws IOException{
     var r=new Supply();
     r.baseline=Files.readAllBytes(path);
     try(var d=new DataInputStream(new ByteArrayInputStream(r.baseline))){
       int version=d.readInt();
-      if(version!=1 && version!=2)throw new IOException("shipment version");
-      r.phase=Phase.valueOf(d.readUTF());
+      if(version<1 || version>3)throw new IOException("shipment version");
+      try{r.phase=Phase.valueOf(d.readUTF());}
+      catch(IllegalArgumentException e){throw new IOException("invalid shipment phase",e);}
       r.seller=d.readInt();r.buyer=d.readInt();r.cash=d.readInt();r.escrow=d.readInt();
       r.revenue=d.readInt();r.cargo=d.readInt();r.reserved=d.readInt();
-      if(version==2){
+      if(version>=2){
         Site t=r.site;
         t.stock=d.readInt();t.staged=d.readInt();t.returns=d.readInt();
-        t.built=d.readInt();t.mined=d.readInt();t.sold=d.readInt();t.cancelled=d.readBoolean();
+        t.built=d.readInt();t.mined=d.readInt();t.sold=d.readInt();int flag=d.readUnsignedByte();
+        if(flag>1)throw new IOException("invalid cancellation flag");
+        t.cancelled=flag==1;
+        if(version==3 && d.readInt()!=checksum(r.baseline,r.baseline.length-4))
+          throw new IOException("shipment checksum");
       }
       if(d.read()!=-1)throw new IOException("unexpected shipment data");
     }
-    r.invariant();r.site.audit();return r;
+    try{r.invariant();r.site.audit();return r;}
+    catch(IllegalStateException e){throw new IOException("invalid shipment state",e);}
   }
   Supply restart(Path path)throws IOException{
     save(path);return open(path);
@@ -85,7 +97,9 @@ public class Supply {
     boolean cancelled;
     void audit(){
       check(stock>=0 && stock<=cap && staged>=0 && staged<=need && returns>=0);
-      check(mined==stock+staged+returns+built*need+sold);
+      check(cancelled ? staged==0 : returns==0);
+      check(returns<=need && built>=0 && sold>=0 && mined>=0);
+      check(mined==(long)stock+staged+returns+(long)built*need+sold);
     }
     int receive(int n){
       check(n>=0);int accepted=Math.min(n,cap-stock);
@@ -113,6 +127,23 @@ public class Supply {
   }
   public static void main(String[] args)throws Exception{
     Path dir=Files.createTempDirectory("shipment");
+    var original=new Supply();
+    original.site.receive(320);original.site.stage();
+    Path clean=dir.resolve("clean"),copy=dir.resolve("copy");
+    original.save(clean);
+    byte[] bytes=Files.readAllBytes(clean);
+    for(int bit=0;bit<bytes.length*8;bit++){
+      byte[] bad=bytes.clone();
+      bad[bit/8]^=1<<(bit%8);
+      Files.write(copy,bad);
+      try{open(copy);throw new AssertionError(bit);}catch(IOException expected){}
+    }
+    byte[] legacy=Arrays.copyOf(bytes,bytes.length-4);
+    legacy[3]=2;Files.write(copy,legacy);
+    check(open(copy).restart(copy).site.staged==200);
+    legacy[legacy.length-1]^=1;Files.write(copy,legacy);
+    try{open(copy);throw new AssertionError("W44");}catch(IOException expected){}
+    check(open(clean).site.staged==200);
     for(int scenario=0;scenario<4;scenario++){
       Path file=dir.resolve("order"+scenario);
       var s=new Supply().restart(file);s.reserve(120,2);s=s.restart(file);
@@ -156,6 +187,6 @@ public class Supply {
     project.site.cancel();project.site.sell(80);project.site.refund();project=project.restart(build);
     project.site.refund();
     check(project.site.stock==320 && project.site.returns==250 && project.site.sold==80);
-    System.out.println("PASS W01 W06 W07 W32 W41 W42 W43");
+    System.out.println("PASS W01 W06 W07 W32 W41 W42 W43 W44");
   }
 }
