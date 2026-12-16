@@ -85,14 +85,28 @@ public class Mill {
       contribute(p,"aid"); contribute(p,"supply");
     }
   }
+  static String payer(String a,String b){
+    return "peace".equals(b) && !"peace".equals(a)?"p2":"p1";
+  }
+  synchronized void withdraw(String p){
+    require(Set.of("p1","p2").contains(p) && "talk".equals(get("node")) && get(p+".vote")!=null);
+    s.remove(p+".vote");put(p+".held",0);put("payer",payer(get("p1.vote"),get("p2.vote")));
+  }
   synchronized void vote(String p,String side,String choice){
     require("talk".equals(get("node")) && "A".equals(side) && side.equals(get(p+".side")) &&
       num(p+".respect")>=cfg("respect") && num(p+".work")>=cfg("work") &&
       get(p+".vote")==null && num(p)>=cfg("deposit") && cfg("deposit")>=0 &&
       edges.stream().anyMatch(e->e.from.equals("talk")&&e.effect.equals(choice)));
-    put(p+".vote",choice);
-    if("A".equals(get("p2.side")) && get("p1.vote")!=null && get("p2.vote")!=null)
-      put("payer","peace".equals(get("p2.vote")) && !"peace".equals(get("p1.vote"))?"p2":"p1"); put(p+".held",cfg("deposit"));
+    String a=p.equals("p1")?choice:get("p1.vote");
+    String b=p.equals("p2")?choice:get("p2.vote");
+    String who=payer(a,b);
+    if(a!=null && (b!=null || "B".equals(get("p2.side")))){
+      String winner=b==null||a.equals(b)?a:"peace";
+      int price=edges.stream().filter(e->e.from.equals("talk")&&e.effect.equals(winner))
+        .findFirst().orElseThrow(IllegalArgumentException::new).cost;
+      require((long)price+(winner.equals(who.equals("p1")?a:b)?cfg("deposit"):0)<=num(who));
+    }
+    put(p+".vote",choice);put("payer",who);put(p+".held",cfg("deposit"));
   }
   synchronized void act(String id,String p,String effect,int rev){
     require(Set.of("p1","p2").contains(p) && get(p+".side")!=null && !id.isBlank());
@@ -123,6 +137,7 @@ public class Mill {
       if(e.to.equals("end")){
         require("A".equals(get(p+".side")));
         String a=get("p1.vote"),b=get("p2.vote");
+        require(payer(a,b).equals(payer));
         if("A".equals(get("p2.side"))) require(a!=null && b!=null && effect.equals(a.equals(b)?a:"peace"));
         else require(a!=null && effect.equals(a));
         for(String voter:List.of("p1","p2")){
@@ -145,7 +160,19 @@ public class Mill {
     }
     put("op."+id,signature); put("rev",rev+1);
   }
+  byte[] baseline;
   synchronized void save() throws IOException {
+    synchronized(Mill.class){
+      try(var channel=java.nio.channels.FileChannel.open(Path.of(path+".lock"),
+          StandardOpenOption.CREATE,StandardOpenOption.WRITE);var lock=channel.lock()){
+        byte[] disk=Files.exists(path)?Files.readAllBytes(path):null;
+        if(!Arrays.equals(disk,baseline)) throw new IOException("stale snapshot");
+        writeLocked();
+        baseline=Files.readAllBytes(path);
+      }
+    }
+  }
+  private void writeLocked() throws IOException {
     var buf=new ByteArrayOutputStream(); s.store(buf,null);
     byte[] bytes=buf.toByteArray(); var crc=new CRC32(); crc.update(bytes);
     Path tmp=Path.of(path+".tmp");
@@ -157,7 +184,7 @@ public class Mill {
   }
   static Mill open(Path path) throws IOException {
     var w=new Mill(path,new Properties());
-    try(var in=new DataInputStream(Files.newInputStream(path))){
+    try(var in=new DataInputStream(new ByteArrayInputStream(w.baseline=Files.readAllBytes(path)))){
       long expected=in.readLong(); byte[] bytes=in.readAllBytes();
       var crc=new CRC32(); crc.update(bytes);
       if(expected!=crc.getValue()) throw new IOException("CRC");
@@ -165,6 +192,9 @@ public class Mill {
       if(!"2".equals(w.get("version"))) throw new IOException("version");
       if(w.get("scenario")==null)throw new IOException("legacy snapshot requires migration");
       w.edges=parse(script,w.get("scenario"));
+      String expectedPayer=payer(w.get("p1.vote"),w.get("p2.vote"));
+      if(w.get("payer")==null)w.put("payer",expectedPayer);
+      if(!expectedPayer.equals(w.get("payer")))throw new IOException("payer");
     }
     return w;
   }
@@ -260,7 +290,7 @@ public class Mill {
         try{parse(script,bad);throw new AssertionError();}catch(IOException expected){}
       }
       for(String closer:List.of("p1","p2")){
-        var m=new Mill(dir.resolve("closed.save"),2);
+        var m=new Mill(dir.resolve("closed"+closer+".save"),2);
         m.prepare(); m.act("1","p1","inspect",0); m.act("2","p2","hide",1);
         m.vote("p1","A","battle");m.vote("p2","A","battle");m.save();
         var fresh=open(m.path);fresh.act("3",closer,"battle",2);
@@ -269,6 +299,23 @@ public class Mill {
         var paid=open(m.path);
         for(String player:List.of("p1","p2")) denied(()->paid.act("new",player,"claim",5));
         require(paid.num("p1")==95 && paid.num("p2")==120);
+      }
+      for(String choice:List.of("battle","peace","retreat")){
+        int threshold=switch(choice){case "battle"->30;case "peace"->20;default->15;};
+        var m=new Mill(dir.resolve(choice+"old.save"),2);
+        m.prepare();m.act("1","p1","inspect",0);m.act("2","p2","publish",1);
+        m.put("p1",threshold-1);m.vote("p1","A",choice);
+        denied(()->m.vote("p2","A",choice));require(m.get("p2.vote")==null);
+        m.withdraw("p1");require(m.num("p1.held")==0);
+        m.put("p1",threshold);m.vote("p1","A",choice);m.vote("p2","A",choice);
+        m.s.remove("payer");m.save();var old=open(m.path);
+        old.act("3","p2",choice,2);require(old.num("p1")==0);old.save();
+        var x=open(m.path);var y=open(m.path);
+        x.act("4","p1","claim",3);x.save();y.act("5","p2","claim",3);
+        try{y.save();throw new AssertionError();}catch(IOException conflict){require("stale snapshot".equals(conflict.getMessage()));}
+        var z=open(m.path);z.act("5","p2","claim",4);z.save();
+        var both=open(m.path);
+        for(String player:List.of("p1","p2"))denied(()->both.act("again",player,"claim",5));
       }
       System.out.println("PASS");
     }
