@@ -1,0 +1,8 @@
++ java -version
+openjdk version "21.0.13.1" 2026-11-17
+OpenJDK Runtime Environment (build 21.0.13.1+2-1-deb13u1-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13.1+2-1-deb13u1-Debian, mixed mode, sharing)
++ java -m jdk.compiler/com.sun.tools.javac.Main -encoding UTF-8 -d /tmp/tmp.LCbrfklb2l Mill.java Production.java Warehouse.java Settlement.java Supply.java Relocation.java /workspace/scratch/e9a26383aa5c/qa/web/WebStatus.java
++ java -ea -Djava.io.tmpdir=/tmp/tmp.LCbrfklb2l/tmp -cp /tmp/tmp.LCbrfklb2l WebStatus
+PASS W78 two JVMs ABSENT -> CONFIRMED / CONFLICT, halt=73, stock=319, receipts=1
++ rm -rf -- /tmp/tmp.LCbrfklb2l

@@ -1,0 +1,19 @@
++ java -version
+openjdk version "21.0.13.1" 2026-11-17
+OpenJDK Runtime Environment (build 21.0.13.1+2-1-deb13u1-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13.1+2-1-deb13u1-Debian, mixed mode, sharing)
++ java -m jdk.compiler/com.sun.tools.javac.Main -encoding UTF-8 -d /tmp/tmp.bBKOGVzBdm Mill.java Production.java Relocation.java Settlement.java StokShiftCheck.java Supply.java Warehouse.java
++ java -ea -cp /tmp/tmp.bBKOGVzBdm Mill test
+PASS
++ java -ea -cp /tmp/tmp.bBKOGVzBdm Production
+PASS production levels=12 bins=1200000 shifts=1008
++ java -ea -cp /tmp/tmp.bBKOGVzBdm Warehouse
+PASS warehouse quotas, quarantine, replay, concurrent deliveries
++ java -ea -cp /tmp/tmp.bBKOGVzBdm Supply
+PASS W01 W06 W07 W32 W41 W42 W43 W44 Book
++ java -ea -cp /tmp/tmp.bBKOGVzBdm Settlement
+PASS settlement shifts, quotas, replay and construction pause
++ java -ea -cp /tmp/tmp.bBKOGVzBdm Relocation
+PASS relocation cancellation, point handoff and one arrival
++ java -ea -cp /tmp/tmp.bBKOGVzBdm StokShiftCheck
+PASS balance=1, replay ignored, changed quantity rejected, receipts=2
