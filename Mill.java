@@ -48,6 +48,9 @@ public class Mill {
           || !Set.of("inspect","publish","hide","peace","battle","retreat").contains(a[5])
           || !(a[6].equals("end")?"mill":"-").equals(a[7])
           || Integer.parseInt(a[4])<0 || a[0].equals("end")) throw new IllegalArgumentException();
+        boolean resolution=Set.of("peace","battle","retreat").contains(a[5]);
+        if(resolution!=a[6].equals("end") || resolution!=a[0].equals("talk"))
+          throw new IllegalArgumentException("invalid resolution edge");
         edges.add(new Edge(a[0],a[1],a[2],a[3],Integer.parseInt(a[4]),a[5],a[6],a[7],a[8]));
       }catch(RuntimeException ex){throw new IOException(file+" node "+a[0],ex);}
     }
@@ -104,7 +107,7 @@ public class Mill {
     for(String k: rules.stringPropertyNames()) put("cfg."+k,rules.getProperty(k));
     var r=new Random(seed);
     put("truth",r.nextInt(2)); put("modifier",r.nextInt(21)-10);
-    put("node","start"); put("version",3); put("rev",0); put("log","");
+    put("node","start"); put("version",4); put("rev",0); put("log","");
     put("payer","p1"); put("historic","B"); put("owner","B");
     int x=0;
     for(String c:rules.getProperty("countries").split(",")){
@@ -169,13 +172,13 @@ public class Mill {
     require("talk".equals(get("node")) && "A".equals(side) && side.equals(get(p+".side")) &&
       num(p+".respect")>=cfg("respect") && num(p+".work")>=cfg("work") &&
       get(p+".vote")==null && num(p)>=cfg("deposit") && cfg("deposit")>=0 &&
-      edges.stream().anyMatch(e->e.from.equals("talk")&&e.effect.equals(choice)));
+      edges.stream().anyMatch(e->e.from.equals("talk")&&e.effect.equals(choice)&&enabled(e,get("evidence")!=null)));
     String a=p.equals("p1")?choice:get("p1.vote");
     String b=p.equals("p2")?choice:get("p2.vote");
     String who=payer(a,b);
     if(a!=null && (b!=null || "B".equals(get("p2.side")))){
       String winner=b==null||a.equals(b)?a:"peace";
-      int price=edges.stream().filter(e->e.from.equals("talk")&&e.effect.equals(winner))
+      int price=edges.stream().filter(e->e.from.equals("talk")&&e.effect.equals(winner)&&enabled(e,get("evidence")!=null))
         .findFirst().orElseThrow(IllegalArgumentException::new).cost;
       if(winner.equals("peace") && get("loss.proof")!=null)price=0;
       require((long)price+(winner.equals(who.equals("p1")?a:b)?cfg("deposit"):0)<=num(who));
@@ -207,7 +210,7 @@ public class Mill {
         int influence=Math.addExact(num(p+".influence"),1);
         put(p+".respect",respect); put(p+".influence",influence);
       }
-      put(p,cash); put(p+".paid",true);put(rewardKey,id);
+      put(p,cash); put(p+".paid",true);put(rewardKey,id);put("claimOrder."+rev,id);
     }else{
       var e=edges.stream().filter(t->t.from.equals(get("node")) && t.effect.equals(effect))
         .findFirst().orElseThrow(IllegalArgumentException::new);
@@ -292,6 +295,9 @@ public class Mill {
   void validateClaims(boolean migrate)throws IOException{
     int current=revision(get("rev"));
     Set<Integer> claims=new HashSet<>();
+    boolean legacy=migrate && !"4".equals(get("version"));
+    long indexed=s.stringPropertyNames().stream().filter(k->k.startsWith("claimOrder.")).count();
+    if(legacy && indexed!=0)throw new IOException("mixed claim format");
     for(String p:List.of("p1","p2")){
       String payment=null;
       for(String key:s.stringPropertyNames()){
@@ -300,15 +306,19 @@ public class Mill {
         int command=revision(get(key).substring((p+"/claim/").length()));
         if(command>=current || !claims.add(command))throw new IOException("claim revision");
         payment=key.substring(3);
+        String slot="claimOrder."+command;
+        if(legacy)put(slot,payment);
+        else if(!payment.equals(get(slot)))throw new IOException("claim order");
       }
       String receipt=get("reward.mill."+p);
-      if(payment!=null && receipt==null && migrate){
+      if(payment!=null && receipt==null && legacy){
         receipt=payment;put("reward.mill."+p,payment);
       }
       if(!Objects.equals(receipt,payment) || (payment==null)!=(get(p+".paid")==null)
           || (payment!=null && (!"end".equals(get("node")) || !"true".equals(get(p+".paid")))))
         throw new IOException("claim mismatch");
     }
+    if(!legacy && indexed!=claims.size())throw new IOException("orphan claim order");
     // In mill v1 no further actions are legal after claims except the other claim.
     for(int rev:claims)if(rev<current-claims.size())throw new IOException("claim sequence");
   }
@@ -346,7 +356,7 @@ public class Mill {
   private void validatePeace() throws IOException {validatePeace(false);}
   private void validatePeace(boolean migrate) throws IOException {
     boolean old="2".equals(get("version"));
-    if(!"3".equals(get("version")) && !(old && migrate))throw new IOException("version");
+    if(!"4".equals(get("version")) && !(migrate && (old || "3".equals(get("version")))))throw new IOException("version");
     boolean opening=get("peace.opening")!=null, income=get("peace.income")!=null;
     boolean receipts=s.stringPropertyNames().stream().anyMatch(k->k.startsWith("receipt."));
     boolean legacy=old && !opening && !income && !receipts;
@@ -427,7 +437,7 @@ public class Mill {
       var crc=new CRC32(); crc.update(bytes);
       if(expected!=crc.getValue()) throw new IOException("CRC");
       w.s.load(new ByteArrayInputStream(bytes));
-      if(!"2".equals(w.get("version")) && !"3".equals(w.get("version"))) throw new IOException("version");
+      if(!Set.of("2","3","4").contains(w.s.getProperty("version",""))) throw new IOException("version");
       if(w.get("scenario")==null)throw new IOException("legacy snapshot requires migration");
       w.edges=parse(script,w.get("scenario"));
       String expectedPayer=payer(w.get("p1.vote"),w.get("p2.vote"));
@@ -436,7 +446,7 @@ public class Mill {
     }
     w.validateClaims(true);
     w.validatePeace(true);
-    w.put("version",3);
+    w.put("version",4);
     return w;
   }
   static void denied(Runnable r){
@@ -482,7 +492,7 @@ public class Mill {
       var migrated=open(legacy.path);migrated.save();
       var restored=open(legacy.path);restored.creditShortfall("deal","ext","p1",4);
       require(restored.num("peace.income")==4 && restored.num("p1")==0);
-      require(restored.num("version")==3 && restored.num("peace.opening")==5);
+      require(restored.num("version")==4 && restored.num("peace.opening")==5);
       var previous=new Mill(dir.resolve("complete-v2"),(Properties)probe.s.clone());
       previous.put("version",2);previous.writeLocked();
       require(open(previous.path).num("peace.opening")==5);
@@ -539,6 +549,23 @@ public class Mill {
           && paid.num("p1")==25 && paid.num("p2")==120);
       require("c1".equals(paid.get("reward.mill.p1")));
       byte[] cleanClaims=Files.readAllBytes(assessedPath);
+      var swapped=open(assessedPath);
+      swapped.put("op.c1","p1/claim/8");swapped.put("op.c2","p2/claim/7");
+      try{swapped.save();throw new AssertionError();}catch(IOException expected){}
+      require(Arrays.equals(cleanClaims,Files.readAllBytes(assessedPath)));
+      var wrongOrder=new Mill(dir.resolve("wrong-order"),swapped.s);
+      wrongOrder.writeLocked();
+      try{open(wrongOrder.path);throw new AssertionError();}catch(IOException expected){}
+      for(String key:List.of("claimOrder.7","claimOrder.8","reward.mill.p1")){
+        var missing=open(assessedPath);missing.s.remove(key);
+        var raw=new Mill(dir.resolve("missing-order"),missing.s);raw.writeLocked();
+        try{open(raw.path);throw new AssertionError();}catch(IOException expected){}
+      }
+      var prior=new Mill(dir.resolve("v3-paid"),(Properties)paid.s.clone());
+      prior.put("version",3);prior.s.remove("claimOrder.7");prior.s.remove("claimOrder.8");
+      prior.writeLocked();var upgraded=open(prior.path);upgraded.save();
+      var replay=open(prior.path);replay.act("c2","p2","claim",8);
+      require(replay.num("version")==4 && "c2".equals(replay.get("claimOrder.8")) && replay.num("p2")==120);
       for(String bad:List.of("not-a-revision","","-1","+8","08"," 8","8/extra","2147483648","9","10","7","0")){
         var broken=open(assessedPath);broken.put("op.c2","p2/claim/"+bad);
         try{broken.save();throw new AssertionError(bad);}catch(IOException expected){}
@@ -691,6 +718,9 @@ public class Mill {
         throw new AssertionError("dead end without evidence");
       }catch(IOException ex){require(ex.getMessage().contains("node proof"));}
       for(String bad:List.of(good+good.lines().skip(1).findFirst().orElseThrow()+"\n",
+        good.replace("|inspect|proof|-|","|inspect|end|mill|"),
+        good.replace("|publish|talk|-|","|peace|talk|-|"),
+        good.replace("|battle|end|mill|","|battle|proof|-|"),
         good.replace("|end|mill|","|end|unknown|"),good.replace("|proof|-|","|proof|mill|"),
         good.replace("|10|","|-1|"),good.replace("|inspect|","|unknown|"),
         good.replace("|proof|","|missing|"),good.replace("|end|","|talk|"),
