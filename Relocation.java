@@ -11,8 +11,16 @@ public final class Relocation {
       if(from.equals(to))throw new IllegalArgumentException();
     }
   }
-  enum Action { BOOK, RESERVE, PLACE, CANCEL, EXIT, ARRIVE }
-  record Event(Action action,Move move,String location,long revision){}
+  enum Action { BOOK, RESERVE, PLACE, CANCEL, EXIT, ARRIVE, EAST_EXIT, WAIT_EAST }
+  record Cell(int x,int y,int z){}
+  record Event(Action action,Move move,String location,long revision,Cell confirmed,String nextTrip){
+    Event(Action action,Move move,String location,long revision){this(action,move,location,revision,null,"");}
+    Event{
+      Objects.requireNonNull(nextTrip);
+      if(action==Action.EAST_EXIT)Objects.requireNonNull(confirmed);
+      else if(confirmed!=null || !nextTrip.isEmpty())throw new IllegalArgumentException();
+    }
+  }
   record Point(String owner,long revision,boolean placed){}
   private final Map<String,String> homes;
   private final Set<String> slots;
@@ -20,6 +28,7 @@ public final class Relocation {
   private final Map<String,Move> active=new HashMap<>();
   private final Set<String> requests=new HashSet<>();
   private final Map<String,Move> bookings=new HashMap<>();
+  private String eastWaiter;
 
   Relocation(Map<String,String> residents,Set<String> slots,Set<String> locations){
     this.slots=Set.copyOf(slots);
@@ -33,12 +42,27 @@ public final class Relocation {
   private boolean holds(String trip){return points.values().stream().anyMatch(p->trip.equals(p.owner));}
 
   synchronized boolean apply(Event e){
+    return apply(e,false);
+  }
+  private boolean apply(Event e,boolean replay){
     Move m=e.move;
     Point p=points.get(e.location);
-    if(e.action==Action.EXIT){
+    if(e.action==Action.EXIT || e.action==Action.EAST_EXIT){
       // A cancelled traveller still occupies the point until the matching exit.
       if(p==null || !p.placed || !m.trip.equals(p.owner) || p.revision!=e.revision
           || !m.equals(bookings.get(m.trip)))return false;
+      if(e.action==Action.EAST_EXIT){
+        if(!"E1".equals(e.location) || !new Cell(630,80,180).equals(e.confirmed))return false;
+        if(!Objects.equals(eastWaiter,e.nextTrip.isEmpty()?null:e.nextTrip))return false;
+        if(!e.nextTrip.isEmpty()){
+          Move next=bookings.get(e.nextTrip);
+          if(next==null || !next.equals(active.get(next.request)) || holds(next.trip)
+              || !next.from.equals(homes.get(next.npc)))return false;
+          points.put(e.location,new Point(next.trip,p.revision+1,false));
+          eastWaiter=null;
+          return true;
+        }
+      }else if("E1".equals(e.location) && (eastWaiter!=null || (!replay && !active.containsKey(m.request))))return false;
       points.put(e.location,new Point(null,p.revision+1,false));
       return true;
     }
@@ -53,12 +77,18 @@ public final class Relocation {
     }
     if(!m.equals(active.get(m.request)))return false;
     switch(e.action){
+      case WAIT_EAST -> {
+        if(!"E1".equals(e.location) || p==null || !p.placed || p.revision!=e.revision
+            || eastWaiter!=null || holds(m.trip))return false;
+        eastWaiter=m.trip;
+      }
       case CANCEL -> {
+        if(m.trip.equals(eastWaiter))eastWaiter=null;
         active.remove(m.request);
         points.replaceAll((id,q)->m.trip.equals(q.owner)&&!q.placed?new Point(null,q.revision+1,false):q);
       }
       case RESERVE -> {
-        if(p==null || p.owner!=null || p.revision!=e.revision || holds(m.trip))return false;
+        if(p==null || p.owner!=null || p.revision!=e.revision || holds(m.trip) || m.trip.equals(eastWaiter))return false;
         points.put(e.location,new Point(m.trip,p.revision+1,false));
       }
       case PLACE -> {
@@ -66,7 +96,7 @@ public final class Relocation {
         points.put(e.location,new Point(m.trip,p.revision,true));
       }
       case ARRIVE -> {
-        if(!m.to.equals(e.location) || holds(m.trip) || homes.containsValue(m.to))return false;
+        if(!m.to.equals(e.location) || holds(m.trip) || m.trip.equals(eastWaiter) || homes.containsValue(m.to))return false;
         homes.put(m.npc,m.to);active.remove(m.request);
       }
       default -> throw new AssertionError();
@@ -134,7 +164,11 @@ public final class Relocation {
       while(in.available()>0){
         Action action=Action.valueOf(in.readUTF());
         Move move=new Move(in.readUTF(),in.readUTF(),in.readUTF(),in.readUTF(),in.readUTF());
-        if(!state.apply(new Event(action,move,in.readUTF(),in.readLong())))throw new IOException("invalid relocation sequence");
+        String location=in.readUTF();long revision=in.readLong();
+        Event event=action==Action.EAST_EXIT
+            ?new Event(action,move,location,revision,new Cell(in.readInt(),in.readInt(),in.readInt()),in.readUTF())
+            :new Event(action,move,location,revision);
+        if(!state.apply(event,true))throw new IOException("invalid relocation sequence");
       }
       return state;
     }catch(IllegalArgumentException e){throw new IOException("invalid relocation record",e);}
@@ -150,6 +184,10 @@ public final class Relocation {
         Move m=event.move;
         for(String field:List.of(event.action.name(),m.request,m.trip,m.npc,m.from,m.to,event.location))out.writeUTF(field);
         out.writeLong(event.revision);
+        if(event.action==Action.EAST_EXIT){
+          out.writeInt(event.confirmed.x);out.writeInt(event.confirmed.y);out.writeInt(event.confirmed.z);
+          out.writeUTF(event.nextTrip);
+        }
       }
       write(path,bytes.toByteArray());return true;
     });
@@ -165,7 +203,7 @@ public final class Relocation {
     var prefix=List.of(new Event(Action.BOOK,third,"",0),new Event(Action.RESERVE,third,"E2",0),
         new Event(Action.PLACE,third,"E2",1),new Event(Action.BOOK,a,"",0),
         new Event(Action.RESERVE,a,"E1",0),new Event(Action.PLACE,a,"E1",1),
-        new Event(Action.CANCEL,a,"",0),new Event(Action.BOOK,b,"",0));
+        new Event(Action.CANCEL,a,"",0),new Event(Action.BOOK,b,"",0),new Event(Action.WAIT_EAST,b,"E1",1));
     var west=new Relocation(initial,slots,Set.of("W1"));
     check(west.apply(new Event(Action.BOOK,a,"",0)));
     check(west.apply(new Event(Action.RESERVE,a,"W1",0)));
@@ -178,10 +216,10 @@ public final class Relocation {
     for(Event e:prefix)check(state.apply(e));
     check(!state.apply(new Event(Action.RESERVE,b,"E1",1)));
     check(!state.apply(new Event(Action.ARRIVE,a,target,0)));
-    Event exit=new Event(Action.EXIT,a,"E1",1);
-    check(state.apply(exit) && state.apply(new Event(Action.RESERVE,b,"E1",2)));
+    Event exit=new Event(Action.EAST_EXIT,a,"E1",1,new Cell(630,80,180),b.trip);
+    check(state.apply(exit) && state.point("E1").equals(new Point(b.trip,2,false)));
     check(!state.apply(exit) && !state.apply(new Event(Action.CANCEL,a,"",0)));
-    Event place=new Event(Action.PLACE,b,"E1",3);
+    Event place=new Event(Action.PLACE,b,"E1",2);
     check(state.apply(place) && !state.apply(place));
     Event arrival=new Event(Action.ARRIVE,b,target,0);
     Path file=Files.createTempDirectory("relocation-test").resolve("moves");
@@ -191,10 +229,22 @@ public final class Relocation {
     byte[] before=Files.readAllBytes(file);
     check(!commit(file,new Event(Action.RESERVE,b,"E1",1)));
     check(!commit(file,new Event(Action.ARRIVE,a,target,0)));
+    check(!commit(file,new Event(Action.EXIT,a,"E1",1)));
+    check(!commit(file,arrival));
+    check(!commit(file,new Event(Action.EAST_EXIT,a,"E1",1,exit.confirmed,"")));
+    Path cancelled=Files.copy(file,file.resolveSibling("cancel-waiter"));
+    check(commit(cancelled,new Event(Action.CANCEL,b,"",0)) && !commit(cancelled,exit));
+    check(commit(cancelled,new Event(Action.EAST_EXIT,a,"E1",1,exit.confirmed,"")));
+    check(open(cancelled).point("E1").equals(new Point(null,2,false)));
+    for(int z=184;z>=181;z--)
+      check(!commit(file,new Event(Action.EAST_EXIT,a,"E1",1,new Cell(630,80,z),b.trip)));
+    check(!commit(file,new Event(Action.EAST_EXIT,a,"E1",1,exit.confirmed,third.trip)));
+    check(!commit(file,new Event(Action.EAST_EXIT,a,"E1",0,exit.confirmed,b.trip)));
     check(Arrays.equals(before,Files.readAllBytes(file)));
-    check(commit(file,exit) && commit(file,new Event(Action.RESERVE,b,"E1",2)));
+    check(commit(file,exit) && !commit(file,exit));
+    check(open(file).point("E1").equals(new Point(b.trip,2,false)));
     check(commit(file,place) && !commit(file,exit) && !commit(file,arrival));
-    check(commit(file,new Event(Action.EXIT,b,"E1",3)));
+    check(commit(file,new Event(Action.EXIT,b,"E1",2)));
     try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)){
       var first=pool.submit(()->commit(file,arrival));
       var second=pool.submit(()->commit(file,arrival));
@@ -205,7 +255,7 @@ public final class Relocation {
     Path bad=file.resolveSibling("bad");
     Files.write(bad,Arrays.copyOf(complete,complete.length-1));
     try{commit(bad,arrival);throw new AssertionError();}catch(IOException expected){}
-    check(!state.apply(arrival) && state.apply(new Event(Action.EXIT,b,"E1",3)));
+    check(!state.apply(arrival) && state.apply(new Event(Action.EXIT,b,"E1",2)));
     check(!state.apply(new Event(Action.ARRIVE,new Move(b.request,a.trip,b.npc,b.from,target),target,0)));
     check(!state.apply(new Event(Action.ARRIVE,b,"E1",0)));
     check(state.apply(arrival) && !state.apply(arrival));
