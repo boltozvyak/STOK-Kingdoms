@@ -54,3 +54,10 @@ test {
     doFirst { workingDir.mkdirs() }
     testLogging { events 'failed', 'skipped', 'passed' }
 }
+
+tasks.register('exportEntrances', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'ru.stok.kingdoms.SiteExport'
+    args file('docs/checks/entrances.csv').absolutePath
+}
